@@ -1,0 +1,112 @@
+# Fixable
+
+Windows 10/11 x64 PC care, built with Rust, Tauri 2 and TypeScript. Includes the dashboard, cleanup, storage, app management, system repair, local settings and GitHub update checks. The lockfile resolves Tauri 2.13.1.
+
+## Setup on Windows
+Install Node.js LTS, Rust stable MSVC, Visual Studio 2022 Build Tools (Desktop development with C++, Windows SDK), and Microsoft Edge WebView2 Runtime. See https://v2.tauri.app/start/prerequisites/.
+Open the project root in VS Code and use an Administrator PowerShell (Fixable requests UAC). Windows controls elevation: Fixable does not bypass UAC or modify its settings. Launching from an already elevated terminal avoids a separate elevation prompt for the app. An ordinary terminal can get Windows error 740.
+
+```powershell
+rustup default stable-msvc
+npm ci
+cargo run
+```
+
+Run `cargo run` from the project root or src-tauri. Cargo builds TypeScript and embeds its frontend files, without starting a separate Vite server. Unchanged assets are cached; close the app and run again after source changes. For optional Vite hot reload, use `npm run tauri dev -- --no-default-features`.
+
+The root Cargo.toml and Cargo.lock now define the workspace. The old src-tauri/Cargo.lock is obsolete and ignored; the Git push helper removes it from tracking when you confirm your first push. The target directory stays at src-tauri/target so installer paths are unchanged.
+
+Run `cargo check --locked`, `cargo test --locked`, and `npm run check` from the root. The first build needs internet. The VS Code task **Fixable: Run (Cargo)** also launches the app.
+
+## Performance
+No service or auto-start. Dashboard samples every 3 seconds only while visible and selected. Disk card shows capacity and Windows-reported read/write rates; network rates are aggregate. First CPU/network sample is not displayed as a value. To measure: build release, open Task Manager (Ctrl+Shift+Esc), expand Fixable and WebView2 processes; wait 30 seconds and record CPU/memory over 2 minutes, then minimize and repeat. <1% idle CPU is a target, not a tested guarantee.
+
+## Status
+The Windows-target Rust type-check and frontend production build passed in Linux; actual Windows runtime, installer creation and native integration tests require Windows. See TESTING.md.
+
+## Stage 2: file safety
+Cleanup uses a preview, explicit selection and confirmation. Only stale, recognized temporary and HTTP cache filenames in allowed roots are eligible. Reparse points, changed files, hard links and locked files are rejected; Windows file identity and handle-based deletion avoid a second path lookup. Results are paged to limit rendering cost. No broad AppData or Windows scanning. Recycle Bin preview is read-only and the native Recycle Bin manages actual removal, rather than clearing unseen items. Storage is read-only; duplicate groups are SHA-256 matches, not a recommendation to remove files. The folder picker offers existing, non-linked Downloads (recommended), Desktop and Documents paths from the current user profile. If Downloads is unavailable, the first available preset is recommended; custom input supports existing folders within Downloads, Desktop, Documents, Pictures, Music or Videos. No scan starts when selecting a folder. Scan caps: 100,000 examined entries and 5,000 results; results indicate truncation. Cancel stops traversal/hash processing; cancelled results cannot be deleted.
+
+## Stage 3: manage apps
+Startup manager lists per-user and machine Run registry keys and Startup folders. Enable/disable moves supported values to a Fixable backup key in the same registry hive/view; conflicting names are rejected. Startup folders, scheduled tasks, disabled StartupApproved entries and packaged apps are managed in Windows Settings. No registry cleaning. Restore entries before uninstalling Fixable if desired. Processes are sampled on demand; ending is limited to eligible same-session applications, checks creation time and path on the process handle and requires confirmation. Installed desktop programs are enumerated from uninstall registry keys, with direct MSI uninstall dialog for validated machine MSI product IDs; non-MSI and Store programs use Windows Settings. Fixable never executes arbitrary registry command strings.
+
+## Stage 4: System Repair
+Commands are allowlisted Rust process invocations using absolute Windows system executable paths, not shell strings. Stdout and stderr are captured separately and decoded for the in-app console; copy the command and full captured output. No separate CMD window. Changes require confirmation. Commands may consume CPU/disk/network while actively running; they are not background services or started automatically. The app blocks accidental normal window close while a command is running, and does not force-cancel servicing/disk repairs. Windows may run native dialogs for Settings/MSI operations.
+
+SFC specific files use /scanfile= and /verifyfile= with an existing file within Windows. Extract SFC results runs findstr against CBS.log (no shell redirection), then offers explicit export to the default Desktop path without overwriting. DISM local source accepts a matching mounted Windows or sources\\sxs directory; direct WIM index syntax is not implemented. CHKDSK /f /r declines dismount/restart scheduling prompts; on a locked system volume use Windows recovery or schedule with Windows tools separately. Bootrec commands are recovery guidance only because they require WinRE and can affect bootability. Use Windows Startup Repair first; use the correct repair for your boot configuration and keep a backup/BitLocker recovery key. Sources: https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sfc and https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/chkdsk .
+
+## Custom GitHub updater and Inno Setup releases
+
+Official public repository: https://github.com/Aidenthebest6789/Fixable
+
+Fixable checks stable GitHub releases in the existing Software updates page. Clicking the update button downloads the custom Inno Setup installer after checking the release's immutability, exact asset names/URLs, version, required GitHub SHA-256 digests and custom manifest. It verifies the staged installer again before starting it from the fixed Program Files installation. Fixable exits and the installer waits for its instance lock to clear, replaces the executable and relaunches it. No browser, background service, arbitrary download URL or signing-key setup is used. Automatic checks only announce updates.
+
+This is GitHub/TLS and hash-based verification, NOT a publisher code signature. It intentionally refuses mutable releases and missing/mismatched digests. A compromised GitHub account or workflow could still publish a malicious *new* release. Protect your GitHub account and main branch. Windows may show Unknown Publisher, SmartScreen or UAC; never bypass warnings for an untrusted download. Developer builds do not execute updates.
+
+### One-time repository setting (no signing keys)
+
+GitHub repository Settings > General > Releases > Enable release immutability. Published immutable release assets and their tags cannot be replaced; this only affects future releases. For a command-line alternative with repository admin permissions:
+
+```powershell
+gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
+gh api --method PUT -H "X-GitHub-Api-Version: 2026-03-10" repos/Aidenthebest6789/Fixable/immutable-releases
+```
+
+Keep the repo public. No Tauri private key, password, public key, repository signing secret, paid code-signing certificate or GitHub CLI on end-user computers is required.
+
+### Migration from the older signed updater
+
+After applying the changed-files patch, remove these obsolete project files if present:
+
+- setup-updater.ps1
+- scripts/check-updater-config.mjs
+- scripts/package-signed-release.ps1
+- src-tauri/examples/verify_update.rs
+- src-tauri/Cargo.lock (the root Cargo.lock is the authoritative workspace lock)
+
+Do not remove the root Cargo.lock, release.ps1, update-github.ps1, or tauri.conf.json. Keep a backup of any previous signing key if older releases were published. Old signing secrets are unused by the new workflow; you can remove them if you no longer use that updater.
+
+If the original NSIS Fixable is installed, finish any active repair, close it, uninstall it using Windows Installed apps and manually install the first Inno Setup release. Old signed-only clients cannot migrate automatically. The new installer uses a fixed protected location under 64-bit Program Files, which must not be redirected. It creates a Start menu shortcut and offers an optional desktop shortcut, with no auto-start. WebView2 Evergreen Runtime is required; Windows usually includes it. Setup prompts to obtain it separately if missing.
+
+### Local development and installer
+
+```powershell
+npm ci
+cargo run
+```
+
+For building the custom installer locally, install Inno Setup 6.3+ (if not already installed):
+
+```powershell
+winget install --id JRSoftware.InnoSetup -e
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1
+```
+
+This calls the x64 Rust release build, Inno Setup and packaging; output is in release-dist. The installer requires no competing Vite server. Move existing local release-dist assets aside before rebuilding the same version; the script refuses overwrites.
+
+### Publishing updates
+
+After initially connecting your repository and setting release immutability:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\update-github.ps1 "Switch to custom updater and installer"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 current -Wait
+```
+
+Use current only if the current tag is unused. For future updates or when the current tag already exists:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\update-github.ps1 "Describe your changes"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 patch -Wait
+```
+
+The release script validates public visibility and immutability before pushing a tag. GitHub Actions runs tests, compiles the Inno installer, packages its manual ZIP and release manifest, uploads a draft, compares GitHub's recorded upload digests with local SHA-256, then publishes and confirms immutability. Assets:
+- Fixable-Setup-vX.Y.Z.exe
+- Fixable-vX.Y.Z.zip
+- latest.json
+
+For end-to-end testing, install the first custom release on a Windows VM, then publish a higher version and start the update inside Fixable. Failure to verify any metadata or download blocks installer launch. If the installer itself fails, the user may need to start Fixable manually or rerun the verified release; the updater does not force process termination or reboot Windows.
+
+## Security notes
+The Windows manifest requests administrator privileges on launch per the project requirement. This differs from per-action UAC; a standard user supplying another administrator account may see that account’s profile and startup entries, not their own. all cleanup and repair actions are confined to specific backend commands rather than general elevated shell access. Do not expose the dev server to the network or develop from an untrusted folder. No automatic launch, server or telemetry. Automatic update checks read only official public GitHub release metadata while visible; user-initiated installation fetches the immutable release and verifies SHA-256 before launch. Do not deploy until Windows tests and real-system testing succeed. Settings and bounded activity history are stored in local WebView2 storage. Repair stdout/stderr are retained in memory until the next command; they are not uploaded.

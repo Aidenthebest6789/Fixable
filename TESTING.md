@@ -1,0 +1,73 @@
+# Validation and Windows smoke test
+
+## Run in the creation environment (Linux)
+- npm ci/install and npm run build: PASS (TypeScript type-check and Vite production bundle).
+- Rust stable 1.101.0, x86_64-pc-windows-msvc target: cargo check --locked --target x86_64-pc-windows-msvc --tests: PASS (using LLVM resource compiler). Cross-check emitted a GNU-host compiler warning; no Windows executable was linked.
+- Portable production cleanup policy module: rustc --edition=2021 --test src/cleanup_policy.rs: 5 tests passed. Tests cover allowable temp extensions, cache name allowlist, age, root/traversal restrictions and metadata identity comparison.
+- ZIP archives verified with zip CRC test. Generated dependencies, target directories and build output are excluded.
+- The Windows-specific Rust tests were type-checked but not executed.
+
+## Run on Windows 10/11
+From a trusted local folder, open an **Administrator** PowerShell in VS Code.
+
+```powershell
+npm ci
+npm run check
+npm run build
+cargo check --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo run
+```
+
+Tests create and remove only their own freshly named temporary fixtures. The Windows deletion tests cover changed documents, outside-root paths, a deliberately aged disposable .tmp file, cancellation, large-file matching and SHA-256 duplicate grouping. No actual system maintenance commands are run by tests.
+
+Manual checklist:
+1. Confirm app opens with UAC and the dashboard reports real CPU, RAM, volumes, network rates and disk rates (initial sample is suppressed). Minimize, observe Task Manager CPU, restore.
+2. Run cleanup preview, cancel once, rerun. Test with an intentionally created disposable stale temp fixture only; select just that fixture. Confirm unselected files stay untouched. Verify locked and changed files are refused. Never select live data just for testing.
+3. Run large files and duplicate search on a small test subfolder in Downloads; verify identical content with different filenames and same-length differing contents. Ensure no delete controls on Storage.
+4. Test Startup with a disposable Run test entry and restore it afterward. Verify Windows Settings opens for native features, and processes cannot end Fixable or core Windows processes. Only end a test app with no unsaved work.
+5. Check installed apps. Do not complete an uninstaller unless you actually intend removal.
+6. Use read-only SFC verify, DISM CheckHealth, reagentc info, powercfg /a and network info first. Verify stdout and stderr, elapsed indicator, close protection and exit code. Do not test destructive repairs on production Windows or an unbacked-up drive.
+7. Try light/dark/system theme, restart the app, verify history and preferences persist. Use the official public repository Aidenthebest6789/Fixable with two consecutive immutable stable releases and verify the cooldown, automatic check opt-out, correct version, download progress, SHA-256 verification, installation and relaunch. Check that active repairs prevent installation.
+8. Build MSI-independent NSIS installer: npm run tauri build. Test installation/removal and launch on a clean Windows VM.
+9. Task Manager: group Fixable and its WebView2 subprocesses. Measure average CPU and memory at dashboard idle, minimized idle and while explicitly scanning. The target is <1% idle CPU, not an established benchmark here.
+
+## Important limits
+This is source, not a tested Windows installer. No native Windows runtime behavior, elevated pipe output, live file deletion, MSI operations, registry changes, or CPU/RAM measurements were executed in the creation environment. WinRE bootrec is documented but not invoked. CHKDSK repair declines interactive dismount/reboot scheduling. Recycle Bin is previewed in Fixable and managed through native Windows. Third-party uninstall commands are deliberately not executed as admin. GitHub release checks are manual or automatic while visible. The manual ZIP remains available; the current in-app installation uses immutable release metadata and mandatory SHA-256. No claims of comparative performance against Microsoft PC Manager are made.
+
+## Historical GitHub release integration validation
+The updated frontend production build and Windows-target Rust test-code check passed. Six portable update-policy tests passed (newer versions, exact ZIP, wrong URL/name, incomplete assets, drafts and checksums). A disposable mock release run in PowerShell 7 exercised patch version synchronization, both lockfiles, TypeScript check, atomic push arguments, workflow waiting and ZIP-name confirmation using mocked Git/GitHub commands. The packaging script produced a valid ZIP and byte-verified a disposable test payload through its archive check. No real installer or GitHub release was created by these tests. The version checker validates the package, npm lock, Cargo manifest/lock and Tauri config. The earlier browser-only workflow was superseded by signed in-app updating. Native Windows installer generation and actual GitHub Actions publishing still need live end-to-end testing in the configured repository. No actual release or remote Git push was performed during development.
+
+## Historical signed updater patch validation (superseded)
+- TypeScript and Vite production build: PASS.
+- Windows-target Rust type check (tests and examples): PASS; no Windows executable linked or executed.
+- Seven portable update-policy tests and two operation-gate tests: PASS.
+- Tauri CLI disposable key/artifact: actual signature verified; different announced version and modified artifact bytes rejected.
+- PowerShell scripts parsed; unconfigured public-key guard correctly refused release.
+- Not tested: real UAC/NSIS install and restart, real GitHub signing secret setup/publishing, or on-device download behavior. Test two successive signed releases in a Windows VM; manually install the first one, then update to the second through the app. No production keys or GitHub releases were created in this environment.
+- Signed release packaging script tested using a disposable signed payload and the real verification utility; generated manifest URL, signature and copied installer bytes matched.
+## Single-command Cargo patch (based on uploaded Fixable.zip)
+- npm ci completed using the uploaded lockfile and existing dependencies, including the frontend API/updater packages.
+- TypeScript/Vite production build and cached repeat: PASS.
+- Cargo metadata resolves the root workspace and existing src-tauri/target path.
+- Windows-target Rust tests/examples type-check with the embedded frontend and optional no-default-features dev build: PASS. No executable linked or run on Windows.
+- Removing generated dist and rerunning Cargo regenerated the frontend; an incremental check passed.
+- All four icon paths in the existing bundle config now exist. The restored version checker validates the new root Cargo.lock.
+- Git push helper and the updated release script tested against a disposable local bare repository, with only URL inspection mocked: initial push, current-release dry run, patch version synchronization (0.1.0 to 0.1.1), and atomic version-tag push passed. No actual GitHub push or release was made.
+- Test on Windows with cargo run, then close and rerun after editing the frontend. Production update installation still requires two immutable releases and a Windows runtime test.
+
+
+## Custom updater and installer patch
+- New production policy tests exercise immutable release requirements, required hashes, exact asset URL/name, duplicate and missing assets, invalid size, stable version/downgrade rules, manifest match and candidate changes.
+- Windows-target Rust check, frontend build and npm lockfile validation performed in Linux.
+- PowerShell scripts and workflow PowerShell blocks parsed. Package script exercised with a disposable non-executable payload and compared archived bytes and manifest hash.
+- No real GitHub release, Inno Setup compilation, Windows installation, SmartScreen or automatic restart was tested in this environment. Verify installer build and migration on a Windows VM; test updating between two immutable releases and ensure tampered downloads, mutable releases and active repairs are refused. The old CLI signing workflow is superseded by the custom updater.
+- Seven production update-policy tests executed successfully in a portable Rust test harness.
+- The release command's immutable-repository preflight (mocked GitHub API), version bump, root lockfile synchronization and atomic tag push passed using a disposable local Git repository. No real GitHub account or release was modified.
+
+
+## Beta branding and storage picker
+- TypeScript check, production frontend build, and Windows-target Rust check including new storage preset test code: PASS.
+- Node test harness with mocked DOM and IPC exercised the default Downloads preset, actual path forwarding, custom input validation, scan-time control disabling, and missing/failed preset fallback. Native Windows tests and visual WebView2 testing were not run.
+- On Windows, verify the Beta tag and administrator note at normal and minimum window sizes in light and dark mode. Open Storage, switch presets, check the resolved folder path, select Custom and verify Scan now stays disabled until a nonblank path is entered. Scan a disposable Downloads test subfolder, cancel, and verify controls re-enable. Missing or linked presets should not be offered.
+- Run from an already elevated PowerShell to avoid error 740. Launch normally from Explorer to confirm the expected Windows UAC prompt. Do not disable UAC.

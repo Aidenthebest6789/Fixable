@@ -1,0 +1,106 @@
+name: Windows validation and release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fixable-windows-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> src-tauri/target
+      - name: Validate version
+        id: version
+        shell: pwsh
+        run: |
+          $v = node scripts/version.mjs
+          if ($LASTEXITCODE -ne 0 -or !$v) { throw "Fixable version files must agree" }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Tag must match the app version" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+      - run: npm run build
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Install Inno Setup if needed
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          if (!(Test-Path -LiteralPath $iscc)) { throw 'Could not find Inno Setup compiler' }
+      - name: Build branded Inno Setup installer and manifest
+        shell: pwsh
+        run: .\build-installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fixable-Windows-Release
+          path: |
+            release-dist/Fixable-v*.zip
+            release-dist/Fixable-Setup-v*.exe
+            release-dist/latest.json
+          if-no-files-found: error
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Aidenthebest6789/Fixable'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fixable-Windows-Release
+          path: release
+      - name: Publish verified immutable release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $expected = @("Fixable-$tag.zip","Fixable-Setup-$tag.exe","latest.json")
+          $files = @(Get-ChildItem -LiteralPath release -File)
+          if ($files.Count -ne 3) { throw "Expected three release assets" }
+          foreach ($name in $expected) {
+            if (@($files | Where-Object { $_.Name -ceq $name -and $_.Length -gt 0 }).Count -ne 1) { throw "Missing $name" }
+          }
+          $exe = Get-Item -LiteralPath "release/Fixable-Setup-$tag.exe"
+          $m = Get-Content -LiteralPath release/latest.json -Raw | ConvertFrom-Json
+          $exeHash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($m.schema -ne 1 -or $m.installer_kind -ne 'inno-v1' -or "v$($m.version)" -ne $tag -or $m.name -cne $exe.Name -or $m.sha256 -ne $exeHash -or $m.size -ne $exe.Length -or $m.url -cne "https://github.com/$repo/releases/download/$tag/$($exe.Name)") { throw 'Manifest mismatch' }
+          $arguments = @('release','create',$tag) + @($files.FullName) + @('--repo',$repo,'--title',"Fixable $tag",'--generate-notes','--verify-tag','--draft')
+          & gh @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Draft upload failed. Check existing draft; do not overwrite a published release.' }
+          # Read GitHub's own stored digests while this is still a draft.
+          $raw = gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`")" 
+          if ($LASTEXITCODE -ne 0 -or !$raw) { throw 'Cannot inspect uploaded draft.' }
+          $draft = $raw | ConvertFrom-Json
+          if (!$draft.draft -or @($draft.assets).Count -ne 3) { throw 'Draft upload incomplete.' }
+          foreach ($f in $files) {
+            $asset = @($draft.assets | Where-Object { $_.name -ceq $f.Name -and $_.state -eq 'uploaded' })
+            $hash = 'sha256:' + (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($asset.Count -ne 1 -or $asset[0].size -ne $f.Length -or $asset[0].digest -cne $hash) { throw "Uploaded checksum mismatch: $($f.Name)" }
+          }
+          gh release edit $tag --repo $repo --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing failed; check draft.' }
+          $published = gh api "repos/$repo/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $published.draft -or $published.prerelease -or !$published.immutable) {
+            throw 'Published release is not immutable. Fixable will refuse it. Enable release immutability and publish a NEW tag.'
+          }
+          Write-Host "Published immutable release https://github.com/$repo/releases/tag/$tag"

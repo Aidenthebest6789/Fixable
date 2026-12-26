@@ -1,0 +1,11 @@
+{
+  "identifier": "main-local",
+  "description": "Only local desktop window APIs",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:window:allow-is-minimized",
+    "core:event:default"
+  ]
+}

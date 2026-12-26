@@ -1,0 +1,92 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Fixable: Run (Cargo)",
+      "type": "shell",
+      "command": "cargo run",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [
+        "$rustc"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Fixable: Dev (hot reload)",
+      "type": "shell",
+      "command": "npm run tauri dev -- --no-default-features",
+      "problemMatcher": []
+    },
+    {
+      "label": "Fixable: Build installer",
+      "type": "shell",
+      "command": "powershell.exe",
+      "problemMatcher": [],
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/build-installer.ps1"
+      ]
+    },
+    {
+      "label": "Fixable: Rust tests",
+      "type": "shell",
+      "command": "cargo test --manifest-path src-tauri/Cargo.toml",
+      "problemMatcher": [
+        "$rustc"
+      ]
+    },
+    {
+      "label": "Fixable: TypeScript check",
+      "type": "shell",
+      "command": "npm run check",
+      "problemMatcher": [
+        "$tsc"
+      ]
+    },
+    {
+      "label": "Fixable: Push source to GitHub",
+      "type": "shell",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/update-github.ps1",
+        "${input:commitMessage}"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Fixable: Publish patch release (wait)",
+      "type": "shell",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/release.ps1",
+        "patch",
+        "-Wait"
+      ],
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "commitMessage",
+      "type": "promptString",
+      "description": "Describe your Fixable changes",
+      "default": "Update Fixable"
+    }
+  ]
+}
