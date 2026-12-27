@@ -2,6 +2,8 @@
 
 use std::process::ExitCode;
 
+mod elevation;
+
 /// Single-instance guard built on a named Windows mutex.
 mod single_instance {
     use std::{ffi::c_void, fmt, io, ptr, ptr::NonNull};
@@ -90,7 +92,7 @@ mod single_instance {
         }
     }
 
-    pub fn show_error(error: &Error) {
+    pub fn show_error(error: &impl fmt::Display) {
         let text = wide(&error.to_string());
         let caption = wide("Fixable");
 
@@ -111,6 +113,21 @@ mod single_instance {
 }
 
 fn main() -> ExitCode {
+    // Test harnesses have their own entry point and never call this function.
+    // cargo run is already elevated by the custom runner; the installed app
+    // still requests normal UAC approval before any maintenance code starts.
+    match elevation::ensure_admin() {
+        Ok(elevation::Launch::Ready) => {}
+        Ok(elevation::Launch::Relaunched | elevation::Launch::Cancelled) => {
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            single_instance::show_error(&format!(
+                "Fixable requires administrator permissions to run maintenance operations.\n\n{error}"
+            ));
+            return ExitCode::FAILURE;
+        }
+    }
     let _guard = match single_instance::acquire() {
         Ok(guard) => guard,
         Err(error) => {

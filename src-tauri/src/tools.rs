@@ -22,6 +22,7 @@ struct Job {
     error: Option<String>,
     revision: u64,
     started: Option<Instant>,
+    finished: Option<Instant>,
 }
 #[derive(Default)]
 pub struct RepairState {
@@ -56,30 +57,39 @@ extern "system" {
         size: i32,
     ) -> i32;
 }
-fn decode(data: &[u8]) -> String {
-    if data.is_empty() {
-        return String::new();
-    }
+const LIVE_OUTPUT_BYTES: usize = 128 * 1024;
+
+fn looks_utf16(data: &[u8]) -> bool {
     let sample = &data[..data.len().min(512)];
-    let utf16 = data.starts_with(&[0xff, 0xfe])
+    data.starts_with(&[0xff, 0xfe])
         || sample
             .iter()
             .skip(1)
             .step_by(2)
             .filter(|&&b| b == 0)
             .count()
-            > sample.len() / 6;
-    if utf16 {
-        let offset = if data.starts_with(&[0xff, 0xfe]) {
-            2
-        } else {
-            0
-        };
-        let units: Vec<_> = data[offset..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        return String::from_utf16_lossy(&units);
+            > sample.len() / 6
+}
+
+fn decode_utf16(data: &[u8]) -> String {
+    let offset = if data.starts_with(&[0xff, 0xfe]) {
+        2
+    } else {
+        0
+    };
+    let units: Vec<_> = data[offset..]
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn decode(data: &[u8]) -> String {
+    if data.is_empty() {
+        return String::new();
+    }
+    if looks_utf16(data) {
+        return decode_utf16(data);
     }
     if let Ok(s) = std::str::from_utf8(data) {
         return s.into();
@@ -98,6 +108,38 @@ fn decode(data: &[u8]) -> String {
         return String::from_utf8_lossy(data).into_owned();
     }
     String::from_utf16_lossy(&units[..got as usize])
+}
+// Keep IPC and the WebView bounded even for unusually large Windows reports.
+// The original captured bytes remain available to the existing SFC export.
+fn decode_live(data: &[u8]) -> String {
+    if data.len() <= LIVE_OUTPUT_BYTES {
+        return decode(data);
+    }
+    let mut start = data.len() - LIVE_OUTPUT_BYTES;
+    let text = if looks_utf16(data) {
+        // A UTF-16 code unit spans two bytes; preserve alignment when taking a tail.
+        start += start % 2;
+        // Avoid starting on a low surrogate from a split Unicode character.
+        if data.len() - start >= 2 {
+            let unit = u16::from_le_bytes([data[start], data[start + 1]]);
+            if (0xDC00..=0xDFFF).contains(&unit) {
+                start += 2;
+            }
+        }
+        decode_utf16(&data[start..])
+    } else {
+        // Prefer a complete line where possible, to avoid a partial UTF-8/OEM character.
+        let end = (start + 1024).min(data.len());
+        if let Some(pos) = data[start..end].iter().position(|&b| b == b'\n') {
+            start += pos + 1;
+        } else {
+            while start < data.len() && data[start] & 0xC0 == 0x80 {
+                start += 1;
+            }
+        }
+        decode(&data[start..])
+    };
+    format!("[Fixable] Earlier output is hidden to keep the live terminal responsive.\n{text}")
 }
 fn normal_path(p: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(p.trim());
@@ -314,6 +356,7 @@ pub fn repair_start(
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         let result = (|| -> Result<Option<i32>, String> {
+            // The trusted helper uses CREATE_NO_WINDOW. No cmd.exe or separate console is created.
             let mut c = windows::command(exe)?;
             // Do not allow the utility to force dismount or silently schedule a reboot.
             c.current_dir(windows::system_dir()?)
@@ -344,6 +387,7 @@ pub fn repair_start(
         })();
         let mut j = s.job.lock().unwrap();
         j.running = false;
+        j.finished = Some(Instant::now());
         j.revision += 1;
         match result {
             Ok(code) => j.exit = code,
@@ -365,12 +409,20 @@ pub async fn repair_status(
             running: j.running,
             id: j.id.clone(),
             command: j.command.clone(),
-            stdout: changed.then(|| decode(&j.stdout)),
-            stderr: changed.then(|| decode(&j.stderr)),
+            stdout: changed.then(|| decode_live(&j.stdout)),
+            stderr: changed.then(|| decode_live(&j.stderr)),
             exit: j.exit,
             error: j.error.clone(),
             revision: j.revision,
-            elapsed: j.started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
+            elapsed: j
+                .started
+                .map(|t| {
+                    j.finished
+                        .unwrap_or_else(Instant::now)
+                        .saturating_duration_since(t)
+                        .as_secs()
+                })
+                .unwrap_or(0),
         })
     })
     .await
@@ -452,6 +504,40 @@ pub fn open_tool(id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_utf16_output_remains_readable() {
+        let raw: Vec<u8> = std::iter::once(0xfeffu16)
+            .chain("Beginning verification\rVerification 27% complete".encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            decode_live(&raw),
+            "Beginning verification\rVerification 27% complete"
+        );
+    }
+
+    #[test]
+    fn large_output_keeps_latest_text() {
+        let mut raw = vec![b'x'; LIVE_OUTPUT_BYTES + 1024];
+        raw.extend_from_slice(b"\nLatest repair output");
+        let text = decode_live(&raw);
+        assert!(text.starts_with("[Fixable] Earlier output"));
+        assert!(text.ends_with("Latest repair output"));
+        assert!(text.len() < LIVE_OUTPUT_BYTES + 256);
+    }
+
+    #[test]
+    fn large_utf16_output_stays_aligned() {
+        let mut raw = vec![0xff, 0xfe];
+        for unit in "x".repeat(LIVE_OUTPUT_BYTES).encode_utf16() {
+            raw.extend_from_slice(&unit.to_le_bytes());
+        }
+        for unit in "\rVerification 91% complete".encode_utf16() {
+            raw.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert!(decode_live(&raw).ends_with("Verification 91% complete"));
+    }
+
     #[test]
     fn rejects_shell() {
         assert!(spec("cmd", "/c whoami").is_err());

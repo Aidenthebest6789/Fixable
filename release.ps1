@@ -66,6 +66,17 @@ try {
     }
 
     if (Read-Checked 'git' @('status', '--porcelain')) { throw 'Commit your intended changes first.' }
+    # Check that the publishing workflow and staging script were installed together.
+    # This catches a partially extracted patch before creating a new version or tag.
+    $workflow = Get-Content -LiteralPath '.github/workflows/windows.yml' -Raw
+    if ($workflow -notmatch 'Stage exact verified release assets' -or
+        $workflow -notmatch 'release-dist/release-upload/' -or
+        $workflow -notmatch 'Expected five release assets' -or
+        !(Test-Path -LiteralPath 'scripts/stage-release.mjs' -PathType Leaf) -or
+        !(Test-Path -LiteralPath 'scripts/stage-release.test.mjs' -PathType Leaf)) {
+        throw 'The release pipeline is incomplete. Extract the whole hotfix into the repository root, including .github/workflows/windows.yml, and commit it before releasing.'
+    }
+    Invoke-Checked 'node' @('--test', 'scripts/stage-release.test.mjs')
     Invoke-Checked 'gh' @('auth', 'status', '--hostname', 'github.com')
     $visibility = Read-Checked 'gh' @('repo','view',$Repo,'--json','visibility','--jq','.visibility')
     if ($visibility.Trim() -ne 'PUBLIC') {throw 'Fixable needs a public repository for its unauthenticated update checks.'}
@@ -96,7 +107,7 @@ try {
     if ($Version -ne 'current' -and [version]$next -le $v) { throw "New version must be greater than $old." }
     $tag = "v$next"
     & git show-ref --verify --quiet "refs/tags/$tag"
-    if ($LASTEXITCODE -eq 0) { throw "Tag $tag already exists. Publish a new version or retry its failed workflow." }
+    if ($LASTEXITCODE -eq 0) { throw "Tag $tag already exists. Inspect the failed workflow and any existing release. Do not move an existing release tag." }
     if ($LASTEXITCODE -ne 1) { throw 'Could not check existing tags.' }
 
     if ($DryRun) {

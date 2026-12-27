@@ -4,6 +4,7 @@ fn main() {
     // Cargo watches the frontend inputs, not node_modules. The helper checks content
     // fingerprints before doing any TypeScript/Vite work, so unchanged runs stay fast.
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=manifest.xml");
     assert!(
         env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_some(),
         "Fixable requires embedded frontend assets. Build with default features."

@@ -154,8 +154,9 @@ catch {
 
     if ($sourcePublished) {
         Write-Host "Source was published, but the release did not finish." -ForegroundColor Yellow
-        Write-Host "Check for a partial release (tag, version bump, draft), then retry with:" -ForegroundColor Yellow
-        Write-Host "  .\$($MyInvocation.MyCommand.Name) -SkipSource -Type $Type" -ForegroundColor Yellow
+        Write-Host "Check the failed GitHub Actions job and any existing tag or draft first. Do not bump the version again until the cause has been fixed." -ForegroundColor Yellow
+        Write-Host "  gh run list --workflow windows.yml --limit 5" -ForegroundColor Yellow
+        Write-Host "  gh run view <run-id> --log-failed" -ForegroundColor Yellow
     }
 }
 finally {
