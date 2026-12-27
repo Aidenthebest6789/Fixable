@@ -1,80 +1,65 @@
-# Rebuild the current synced project version, using one public installer filename.
-[CmdletBinding()]
-param([switch]$SkipBuild,[string]$ISCCPath)
-$ErrorActionPreference='Stop'
-Push-Location $PSScriptRoot
-$stage=$null
-$retainStage=$false
-try {
-    $version=(node scripts/version.mjs)
-    if ($LASTEXITCODE -ne 0 -or !$version) {throw 'Version files do not agree.'}
-    $version="$version".Trim()
-    Write-Host "Building Fixable v$version as Fixable-Setup.exe" -ForegroundColor Cyan
-    if (!$ISCCPath) {
-        $cmd=Get-Command ISCC.exe -ErrorAction SilentlyContinue
-        if ($cmd) {$ISCCPath=$cmd.Source}
-        else {
-            $candidates=@(
-                (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-                (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
-                (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
-            )
-            $ISCCPath=$candidates | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf} | Select-Object -First 1
-        }
-    }
-    if (!$ISCCPath -or !(Test-Path -LiteralPath $ISCCPath -PathType Leaf)) {throw 'Inno Setup 6 (6.3 or later) is required. Install with winget install --id JRSoftware.InnoSetup -e.'}
-    if (!$SkipBuild) {
-        cargo build --locked --release --target x86_64-pc-windows-msvc
-        if ($LASTEXITCODE -ne 0) {throw 'Rust release build failed.'}
-    } else {
-        Write-Warning 'SkipBuild reuses the existing binary. Normal rebuilds compile the current version.'
-    }
-    $binary=Get-Item -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/fixable.exe'
-    if ($binary.Length -le 0) {throw 'Release binary is empty.'}
-    $out=New-Item -ItemType Directory -Path 'release-dist' -Force
-    # Compile/package away from existing output; a failed build cannot replace it.
-    $stage=New-Item -ItemType Directory -Path (Join-Path $out.FullName ('.build-'+[Guid]::NewGuid().ToString('N')))
-    $expected=Join-Path $stage.FullName 'Fixable-Setup.exe'
-    & $ISCCPath "/DAppVersion=$version" "/O$($stage.FullName)" (Join-Path $PSScriptRoot 'installer/Fixable.iss')
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $expected -PathType Leaf)) {throw 'Inno Setup installer build failed.'}
-    & (Join-Path $PSScriptRoot 'scripts/package-release.ps1') -Version $version -InstallerPath $expected -OutputDirectory $stage.FullName
-    $names=@('Fixable-Setup.exe',"Fixable-v$version.zip",'Release note.md','latest.json')
-    foreach ($name in $names) {
-        $file=Get-Item -LiteralPath (Join-Path $stage.FullName $name)
-        if ($file.PSIsContainer -or $file.Length -le 0) {throw "Build output missing or empty: $name"}
-    }
-    # Replace only known generated release assets after the new build succeeds.
-    # Retire obsolete version-suffixed EXEs/ZIPs while leaving unrelated files alone.
-    $backup=New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'previous-output')
-    $old=@(Get-ChildItem -LiteralPath $out.FullName -File | Where-Object {
-        $_.Name -match '^Fixable-Setup(?:-v[0-9]+\.[0-9]+\.[0-9]+)?\.exe$' -or
-        $_.Name -match '^Fixable-v[0-9]+\.[0-9]+\.[0-9]+\.zip$' -or
-        $_.Name -in @('latest.json','Release note.md')
-    })
-    $movedOld=@()
-    $movedNew=@()
-    try {
-        foreach ($file in $old) {
-            Move-Item -LiteralPath $file.FullName -Destination $backup.FullName
-            $movedOld+= $file.Name
-        }
-        foreach ($name in $names) {
-            Move-Item -LiteralPath (Join-Path $stage.FullName $name) -Destination (Join-Path $out.FullName $name)
-            $movedNew+= $name
-        }
-    } catch {
-        $failure=$_
-        try {
-            foreach ($name in $movedNew) {Remove-Item -LiteralPath (Join-Path $out.FullName $name) -Force}
-            foreach ($name in $movedOld) {Move-Item -LiteralPath (Join-Path $backup.FullName $name) -Destination $out.FullName}
-        } catch {
-            $retainStage=$true
-            throw "Could not replace the release assets or fully restore previous output. Close any open installer and recover the previous files from $($backup.FullName)."
-        }
-        throw $failure
-    }
-    Write-Host "Installer and release assets: $($out.FullName)" -ForegroundColor Green
-} finally {
-    if ($stage -and !$retainStage) {Remove-Item -LiteralPath $stage.FullName -Recurse -Force}
-    Pop-Location
+# Fixes the release workflow to expect one installer (Fixable-Setup.exe), then releases.
+param(
+    [string]$Repo = 'C:\Users\aiden\Fixable',
+    [switch]$NoPush   # edit and check only
+)
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $Repo
+
+function Assert-Ok($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed." } }
+
+# --- Safety checks (nothing is changed yet) ---
+$branch = git branch --show-current
+Assert-Ok 'git branch'
+if ($branch -ne 'main') { throw "You are on '$branch'. Switch to main first." }
+if (git status --porcelain --untracked-files=no) { throw 'You have uncommitted changes. Commit or stash them first.' }
+
+$hits = @(git grep -n -F 'Fixable-Setup-' -- . ':(exclude).github/workflows' ':(exclude)build-installer.ps1' ':(exclude)*.md')
+if ($hits.Count) {
+    $hits | Write-Host
+    throw 'Other code still uses the versioned installer name. Nothing was changed. Send these lines to Claude.'
 }
+
+$tmp = Join-Path $env:TEMP ('fixable-check-' + [Guid]::NewGuid().ToString('N'))
+gh run download 52042672460 --dir $tmp
+Assert-Ok 'Downloading the failed build'
+$json = Get-ChildItem -LiteralPath $tmp -Recurse -File -Filter latest.json | Select-Object -First 1
+if (!$json) { throw 'latest.json was not in the download.' }
+$m = Get-Content -LiteralPath $json.FullName -Raw | ConvertFrom-Json
+if ($m.name -cne 'Fixable-Setup.exe' -or !$m.url.EndsWith('/Fixable-Setup.exe')) {
+    throw "latest.json names '$($m.name)', not Fixable-Setup.exe. Nothing was changed. Send this to Claude."
+}
+
+# --- Edit the workflow ---
+$found = @(Get-ChildItem -LiteralPath '.github\workflows' -File |
+    Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch 'Expected four release assets' -Quiet })
+if ($found.Count -ne 1) { throw 'Could not find the one workflow to fix.' }
+$path = $found[0].FullName
+$text = [IO.File]::ReadAllText($path)
+
+function Edit-Once($pattern, $replacement) {
+    $count = [regex]::Matches($script:text, $pattern).Count
+    if ($count -ne 1) { throw "Expected one match for: $pattern (found $count). Nothing was saved." }
+    $script:text = [regex]::Replace($script:text, $pattern, $replacement)
+}
+
+Edit-Once '[ \t]*release-dist/Fixable-Setup-v\*\.exe\r?\n' ''
+Edit-Once '"Fixable-Setup-\$tag\.exe",' ''
+Edit-Once 'Expected four release assets' 'Expected three release assets'
+Edit-Once '"release/Fixable-Setup-\$tag\.exe"' "'release/Fixable-Setup.exe'"
+Edit-Once "(?s)[ \t]*# Both names must refer.*?'Public installer alias mismatch' \}\r?\n" ''
+
+[IO.File]::WriteAllText($path, $text)
+git --no-pager diff --stat
+Write-Host 'Workflow fixed.' -ForegroundColor Green
+if ($NoPush) { return }
+
+# --- Commit, push, release ---
+git add -- $path
+Assert-Ok 'git add'
+git commit -m 'Match release workflow to single installer filename'
+Assert-Ok 'git commit'
+git push
+Assert-Ok 'git push'
+& .\update.ps1 -SkipSource -Type patch
+Assert-Ok 'Release'
