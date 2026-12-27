@@ -70,6 +70,9 @@ FinishedLabel=Fixable has been installed on your PC. Use Software updates to ins
 ClickFinish=Click Finish to close Setup.
 
 [Code]
+const
+  WebView2ClientKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
 function GetFileAttributesW(FileName: string): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 
@@ -80,13 +83,12 @@ end;
 
 function WebView2Present: Boolean;
 var V: String;
-const ClientKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 begin
   Result := False;
-  if RegQueryStringValue(HKLM32, ClientKey, 'pv', V) then
+  if RegQueryStringValue(HKLM32, WebView2ClientKey, 'pv', V) then
     Result := (V <> '') and (V <> '0.0.0.0');
   if not Result then
-    if RegQueryStringValue(HKCU, ClientKey, 'pv', V) then
+    if RegQueryStringValue(HKCU, WebView2ClientKey, 'pv', V) then
       Result := (V <> '') and (V <> '0.0.0.0');
 end;
 
