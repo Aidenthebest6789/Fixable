@@ -9,12 +9,12 @@ mod tools;
 mod update_policy;
 mod updates;
 mod windows;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tauri::{Emitter, Manager};
 pub fn run() {
     tauri::Builder::default()
         .manage(Arc::new(operation_gate::OperationGate::default()))
-        .manage(Arc::new(Mutex::new(dashboard::Monitor::new())))
+        .manage(Arc::new(dashboard::Monitor::new()))
         .manage(Arc::new(cleanup::ScanState::default()))
         .manage(Arc::new(startup::StartupState::default()))
         .manage(Arc::new(tools::RepairState::default()))
@@ -35,6 +35,7 @@ pub fn run() {
         .manage(Arc::new(updates::UpdateState::default()))
         .invoke_handler(tauri::generate_handler![
             dashboard::dashboard,
+            dashboard::dashboard_io,
             cleanup::storage_folders,
             cleanup::start_scan,
             cleanup::scan_progress,

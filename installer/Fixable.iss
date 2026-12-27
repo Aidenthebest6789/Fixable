@@ -56,8 +56,8 @@ Name: "{autodesktop}\Fixable"; Filename: "{app}\fixable.exe"; WorkingDir: "{app}
 Root: HKLM64; Subkey: "SOFTWARE\Fixable\Installation"; ValueType: string; ValueName: "InstallerKind"; ValueData: "inno-v1"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]
-Filename: "{app}\fixable.exe"; Description: "Launch Fixable"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runascurrentuser
-Filename: "{app}\fixable.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent runascurrentuser; Check: IsFixableUpdate
+Filename: "{app}\fixable.exe"; Description: "Launch Fixable"; WorkingDir: "{app}"; Flags: shellexec nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\fixable.exe"; WorkingDir: "{app}"; Flags: shellexec nowait skipifnotsilent runascurrentuser; Check: IsFixableUpdate
 
 [UninstallDelete]
 Type: files; Name: "{app}\.fixable-update-*.exe"
