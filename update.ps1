@@ -21,16 +21,16 @@
     Do not ask for confirmation before a major release.
 
 .EXAMPLE
-    .\publish.ps1 "Fix crash on startup"
+    .\update.ps1 "Fix crash on startup"
 
 .EXAMPLE
-    .\publish.ps1 "Add dark mode" minor
+    .\update.ps1 "Add dark mode" minor
 
 .EXAMPLE
-    .\publish.ps1 -SkipSource -Type patch
+    .\update.ps1 -SkipSource -Type patch
 
 .EXAMPLE
-    .\publish.ps1 "Test run" -WhatIf
+    .\update.ps1 "Test run" -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess = $true, DefaultParameterSetName = "Publish")]
 param(
@@ -45,7 +45,11 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = "ReleaseOnly")]
     [switch]$SkipSource,
 
-    [switch]$Force
+    [switch]$Force,
+
+    [Parameter(Mandatory = $true, ParameterSetName = "Resume")]
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$ResumeVersion
 )
 
 Set-StrictMode -Version Latest
@@ -126,6 +130,12 @@ $sourcePublished = $false
 Push-Location -LiteralPath $PSScriptRoot
 
 try {
+    if ($PSCmdlet.ParameterSetName -eq 'Resume') {
+        if ($PSCmdlet.ShouldProcess("Fixable v$ResumeVersion", "Resume existing release")) {
+            Invoke-Step -Name "Resuming Fixable release" -Script $releaseScript -Arguments $ResumeVersion, "-Resume"
+        }
+        return
+    }
     $branch = Assert-Ready
     Write-Host "Branch: $branch | Release type: $Type" -ForegroundColor DarkGray
 

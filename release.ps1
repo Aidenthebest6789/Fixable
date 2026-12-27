@@ -9,7 +9,8 @@ param(
     [ValidatePattern('^(current|patch|minor|major|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$')]
     [string]$Version = "patch",
     [switch]$Wait,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$Resume
 )
 $ErrorActionPreference = "Stop"
 $Repo = "Aidenthebest6789/Fixable"
@@ -77,6 +78,38 @@ try {
         foreach ($url in ((Read-Checked 'git' $urlArgs) -split "`n")) {
             if ($url.TrimEnd('/') -notin $allowed) { throw "Unexpected origin: $url. Expected $ExpectedRemote.git" }
         }
+    }
+
+    if ($Resume) {
+        if ($DryRun) { throw 'Resume and DryRun cannot be combined.' }
+        if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Resume requires an explicit existing version, e.g. 0.2.0.' }
+        $resumeTag = "v$Version"
+        Invoke-Checked 'git' @('fetch','origin','--tags')
+        $resumeCommit = Read-Checked 'git' @('rev-parse',"$resumeTag^{commit}")
+        $remote = Read-Checked 'git' @('ls-remote','--tags','origin',"refs/tags/$resumeTag^{}")
+        if (!$remote -or ($remote -split '\s+')[0] -cne $resumeCommit) { throw 'Remote annotated tag does not match.' }
+        $worktree = Join-Path ([IO.Path]::GetTempPath()) ('fixable-resume-'+[guid]::NewGuid().ToString('N'))
+        Invoke-Checked 'git' @('worktree','add','--detach',$worktree,$resumeCommit)
+        try {
+            Push-Location $worktree
+            try {
+                $mode = (Read-Checked 'node' @('scripts/release-signature.mjs','--status')).Trim()
+                $sp = Test-Path -LiteralPath 'security/signpath-config.json' -PathType Leaf
+                $wf = if ($sp) {'signpath-windows.yml'} else {'windows.yml'}
+                $runs = Read-Checked 'gh' @('run','list','--repo',$Repo,'--workflow',$wf,'--event','push','--commit',$resumeCommit,'--limit','100','--json','databaseId,headBranch,headSha') | ConvertFrom-Json
+                $run = $runs | Where-Object {$_.headBranch -ceq $resumeTag -and $_.headSha -ceq $resumeCommit} | Select-Object -First 1
+                if (!$run) {throw 'No matching tagged workflow run found.'}
+                Invoke-Checked 'gh' @('run','watch',"$($run.databaseId)",'--repo',$Repo,'--exit-status')
+                if ($sp) { & .\scripts\finish-signpath-release.ps1 -Tag $resumeTag -RunId $run.databaseId }
+                elseif ($mode -eq 'signed') { throw 'Local signed mode requires the original verified release-dist assets. Use publish-signed-release.ps1 from the original tagged checkout.' }
+                $published = Read-Checked 'gh' @('api',"repos/$Repo/releases/tags/$resumeTag") | ConvertFrom-Json
+                if ($published.draft -or $published.prerelease -or !$published.immutable) {throw 'Release is not public, stable and immutable.'}
+                Write-Host "Published: $($published.html_url)" -ForegroundColor Green
+            } finally { Pop-Location }
+        } finally {
+            Write-Host "Resume checkout retained for inspection: $worktree"
+        }
+        return
     }
 
     if (Read-Checked 'git' @('status', '--porcelain')) { throw 'Commit your intended changes first.' }
@@ -227,6 +260,7 @@ try {
     }
     if (!$runId) { throw "Tag pushed, but the workflow was not found. Check https://github.com/$Repo/actions; do not push another tag to retry." }
 
+    Write-Host "Waiting for $workflowName run $runId for $tag. Signed publication completes locally, not in the legacy Publish job." -ForegroundColor Cyan
     Invoke-Checked 'gh' @('run', 'watch', "$runId", '--repo', $Repo, '--exit-status')
     if ($signPathEnabled) { & .\scripts\finish-signpath-release.ps1 -Tag $tag -RunId $runId -KeyPath $keyPath }
     elseif ($signed) { & .\scripts\publish-signed-release.ps1 -Tag $tag -Repo $Repo }
@@ -245,6 +279,10 @@ try {
     Write-Host "Published: $($release.html_url)" -ForegroundColor Green
     Write-Host "Latest installer: https://github.com/$Repo/releases/latest/download/Fixable-Setup.exe"
     Write-Host "Custom Fixable clients can download and install $tag from Software updates."
+}
+catch {
+    if ($pushed) { Write-Warning "Release $tag did not finish. Do not bump again. For SignPath, retry with .\release.ps1 $next -Resume after resolving the reported error." }
+    throw
 }
 finally {
     # Undo local changes if nothing reached GitHub.

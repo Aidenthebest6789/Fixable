@@ -143,3 +143,21 @@ jobs:
           }
           Write-Host "Published immutable release https://github.com/$repo/releases/tag/$tag"
           Write-Host "Public installer: https://github.com/$repo/releases/latest/download/Fixable-Setup.exe"
+  signed_release_handoff:
+    name: Signed release - local publication required
+    if: ${{ always() && github.ref_type == 'tag' && github.repository == 'Aidenthebest6789/Fixable' && needs.build.result == 'success' && needs.build.outputs.signing != 'legacy' }}
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - name: Explain required publication step
+        shell: pwsh
+        env:
+          SIGNING_MODE: ${{ needs.build.outputs.signing }}
+        run: |
+          if ($env:SIGNING_MODE -eq 'signpath') {
+            $message = "Wait for the separate SignPath Windows production signing workflow to succeed. Then run scripts/finish-signpath-release.ps1 -Tag $env:GITHUB_REF_NAME -RunId <successful-signpath-run-id> locally."
+          } elseif ($env:SIGNING_MODE -eq 'signed') {
+            $message = "Sign the staged release manifest locally with the pinned updater key and run scripts/publish-signed-release.ps1 -Tag $env:GITHUB_REF_NAME."
+          } else { throw 'Unexpected signing mode; publication blocked.' }
+          Write-Host "::notice::$message"
+          $message >> $env:GITHUB_STEP_SUMMARY

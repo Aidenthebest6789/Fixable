@@ -34,7 +34,9 @@ try {
         if ($LASTEXITCODE -ne 0) {throw 'Cannot list releases.'}
         $rows | ForEach-Object {$_ | ConvertFrom-Json} | Where-Object {$_.tag_name -ceq $Tag}
     }
-    if (@(TagReleases).Count -ne 0) {throw "A draft or release already exists for $Tag. Inspect it instead of overwriting."}
+    $existing=@(TagReleases)
+    if ($existing.Count -gt 1) {throw "Multiple releases exist for $Tag; inspect manually."}
+    if ($existing.Count -eq 1 -and !$existing[0].draft) {throw "A public release already exists for $Tag; it will not be overwritten."}
     $releaseBody=[IO.File]::ReadAllText((Join-Path (Resolve-Path -LiteralPath $dir).Path 'Release-note.md')).TrimEnd()
     if ($signPathEnabled) {
         $releaseBody+="`n`n[Code signing policy](https://github.com/$Repo/blob/$Tag/CODE-SIGNING-POLICY.md) · [Privacy policy](https://github.com/$Repo/blob/$Tag/PRIVACY.md)`n"
@@ -42,8 +44,12 @@ try {
     $bodyPath=Join-Path ([IO.Path]::GetTempPath()) ('fixable-release-'+[guid]::NewGuid().ToString('N')+'.md')
     [IO.File]::WriteAllText($bodyPath,$releaseBody,[Text.UTF8Encoding]::new($false))
     $arguments=@('release','create',$Tag)+@($files.FullName)+@('--repo',$Repo,'--title',"Fixable $Tag",'--notes-file',$bodyPath,'--verify-tag','--draft')
-    & gh @arguments
-    if ($LASTEXITCODE -ne 0) {throw 'Signed draft upload failed.'}
+    if ($existing.Count -eq 0) {
+        & gh @arguments
+        if ($LASTEXITCODE -ne 0) {throw 'Signed draft upload failed.'}
+    } else {
+        Write-Host 'Existing draft found. Checking exact notes and asset digests before resuming; no assets will be overwritten.'
+    }
     $drafts=@(TagReleases)
     if ($drafts.Count -ne 1 -or !$drafts[0].draft -or @($drafts[0].assets).Count -ne 6) {throw 'Signed draft incomplete.'}
     if (([string]$drafts[0].body).Replace("`r`n","`n").Trim() -cne $releaseBody.Replace("`r`n","`n").Trim()) {throw 'Release body mismatch.'}

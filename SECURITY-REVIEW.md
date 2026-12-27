@@ -1,86 +1,104 @@
-# Fixable security and performance update
+# Fixable Security and Performance Update
 
-Baseline: supplied Fixable(4).zip (0.1.10). Source-level review and frontend tests, not a security certification.
+This is based off version 0.1.10. This has had a source level review and front end testing. This is **NOT a security certification**. There may still be other vulnerabilities.
 
-## Publisher setup — important
+## Highlights
 
-The previous updater trusted GitHub release integrity and hashes, which a compromised publisher could also change.
-This patch adds an independently pinned RSA-3072 publisher key and a detached SHA-256/RSA signature of the exact
-manifest bytes. When a public key is configured, the Windows updater requires a valid signature before accepting an
-update. It continues to enforce the stable immutable GitHub release, tag, size, asset identity and SHA-256 checks.
+- Signed Updates - Once the publisher key is set the updater will reject any update that does not have a valid publishers signature.
+- Reduced Privilege - Runs as a normal user with a very restricted UAC helper for doing system repairs.
+- Performance Monitoring - Bounded in memory history that returns an unavailable value if the metric is not supported.
 
-Generate your publisher key **once** from a trusted, non-elevated PowerShell terminal in the Fixable project:
+## Signing the update
+
+The previous approach was to use the GitHub release integrity and hash which a bad guy could change. Now fixable can use an independent RSA-3072 key to validate a detached SHA-256/RSA signature on the actual bytes of the manifest. All the other checks still apply(stable release, tag, size, asset sha-256 match up ).
+
+> [!IMPORTANT]
+> Make sure the key is set prior to publishing this update. If not then it reverts back to the old update mechanism and there is no publisher validation.
+
+### What signing does not cover
+
+- The first time something is signed, the older installs will not honour the new signature. Please install from a known good source.
+- Signatures can’t prevent a compromised build computer or a stolen key.
+- Downloads from websites are not verified independently.
+- This is not Windows Authenticode signing, therefore the SmartScreen warning will remain.
+
+## Reduced Privileges and Resource Limits
+
+- The app and WebView run under the current standard user. There is no general purpose elevated shell exposed to the UI.
+- For system repair an allow listed UAC helper is used, along with fixed paths for the Windows utilities and an output only local pipe.
+- Output from repair is streamed and kept to a max of 4 MiB per stdout|stderr. Partial SFC exports are noted.
+- Updater puts files in place locally. Then the elevated helper verifies the real release and copies the verified bytes into the protected directory to run the installer.
+- Auto update cannot get around UAC. If a relaunch is refused or fails, then re-open Fixable from start.
+- With no elevation some features such as machine wide startup entries and clean up might not be available and require Windows tools.
+
+GitHub Actions are pinned to the full commit hash. The runners OS, toolchain and installer download are still external dependencies.
+
+## Monitoring Limitations
+
+- CPU usage is a sample, not an instant value.
+- GPU usage is an estimation based on the busier GPU engine.
+- Temperatures and other hardware counters rely upon driver, permission and sensor support.
+- Drive SMART info and battery wear will show if Windows exposes it.
+- Overlay works only when enabled and fixable is running.
+- Alerts are shown in the app, not as a notification and do not auto repair.
+- Network status is based upon the windows connectivity hint and reoccurring offline events and may be incorrect. Local only, limited and unknown statuses do not prevent navigation.
+- Legacy firmware is flagged as it’s required for windows 11 to have UEFI and secure boot.
+
+## Maintainer Release Guide
+
+### 1. Setup the signing key (one time only)
+
+In a **non-administrator** powershell window in the project folder:
 
 ```powershell
 npm ci
 node scripts/setup-release-signing.mjs "$env:USERPROFILE\.fixable-signing"
-npm run check
-cargo test --locked
-.\update.ps1 "Improved security and performance dashboard"
 ```
 
-Do not commit, upload or put the generated private PEM in a GitHub secret. Keep a protected, encrypted backup outside
-the repo. The public key in security/update-public-key.txt belongs in Git. Do not regenerate the key after shipping a
-signed client: installed clients pin the old public key and would reject the new key. Key rotation requires a separately
-planned migration. You can use FIXABLE_SIGNING_KEY_FILE locally to point to your existing private PEM.
+- Commit the public key (`security/update-public-key.txt`)
+- **NEVER** commit or upload the private `.PEM` or put it in a github secret. Keep a secure encrypted copy elsewhere.
+- If using an existing key then set `FIXABLE_SIGNING_KEY_FILE=<path>`
+- Once a version is signed do not regenerate the key otherwise the clients will not accept the new one. Plan a migration.
 
-The unconfigured placeholder deliberately preserves the previous update system, but **does not provide independent
-publisher authentication**. Configure it before publishing this update. The usual update.ps1 command in signed mode
-builds and signs release files locally, pushes the version and tag, waits for the tagged Windows CI checks, and uploads
-the locally signed files to an immutable release. GitHub does not get the private key or decide what bytes are signed.
-Both public and legacy installer names remain available, plus latest.json, Release-note.md, the release ZIP and
-latest.json.sig. Enable release immutability in repository settings. If CI or upload fails, inspect the tag and any draft
-before retrying; never overwrite an immutable published release. The local stage must match the tag.
+### 2. Check before publish
 
-The first release containing the pinned key is a trust bootstrap: older installed versions still accept the previous
-GitHub checks and cannot enforce the new signature. Install the first signed release from a trusted copy. Subsequent
-signed clients will reject a forged manifest or modified installer even if GitHub is compromised. This does not protect
-a compromised local build computer or stolen private key; the website's direct download also does not independently
-verify an installer. This is not Authenticode signing and does not remove Windows SmartScreen warnings.
-
-## Reduced privileges and bounded resources
-
-The normal WebView and app run as the current standard user. System repair uses a narrowly allowlisted UAC helper,
-fixed Windows utility paths, bounded streamed stdout and stderr (4 MiB retained per stream) and an output-only local
-repair pipe. Partial SFC exports are marked. The updater stages user-local bytes, then the elevated helper independently
-validates the official release and copies verified bytes into the protected installation directory before running the
-installer. UAC is still required when Windows requires it; auto update cannot bypass approval. If a relaunch is declined
-or fails, reopen Fixable from Start. Machine-wide startup entries and protected cleanup may require Windows tools or
-be unavailable without elevated access. No general-purpose elevated shell is exposed to the UI.
-
-GitHub Actions references are pinned to full commits; the runner's operating system/toolchain and installer acquisition
-are still external dependencies. Review dependency updates and use protected branches/tags, strong authentication and
-trusted local builds. A source review does not prove that every vulnerability is fixed.
-
-## Monitoring limitations
-
-Performance history is bounded and stored only in memory. CPU usage is a sampled Windows counter, not a literal
-instantaneous value; GPU usage estimates the busiest GPU engine. Hardware counters and temperatures depend on drivers,
-permissions and sensors. Unsupported readings are unavailable rather than fabricated. Drive SMART data and battery
-wear are only shown when Windows exposes the needed information. The overlay runs only when enabled and Fixable
-is running. Alerts are in-app, not Windows toast notifications; diagnostic suggestions never automatically run repairs.
-Network state uses the Windows connectivity hint and multiple consecutive explicit offline samples. Local-only,
-constrained or unknown status does not lock navigation. No connectivity detector can guarantee 99.9999999% accuracy.
-Legacy firmware is flagged because Windows 11's official hardware requirements call for UEFI/Secure Boot capability.
-
-## Validation and rollout
-
-TypeScript and production frontend build and Node unit tests are checked in the provided environment.
-Windows-only Rust compilation/test, UAC, native hardware sensors, installer compilation and a complete live release
-cannot be validated here. Run from a normal Windows PowerShell (not as Administrator):
+The frontend type checks and the prod build and node tests are done but the windows stuff (rust compile + test, uac, sensors, installer compile, full release) have **not been checked yet**
 
 ```powershell
 npm run check
 npm run build
 cargo test --locked
 cargo run
+npm audit
+cargo audit  # requires cargo-audit
 .\build-installer.ps1
 ```
 
-Test the installed EXE (not cargo run) from Start. Check UAC acceptance and cancellation, repair progress, signed
-update rejection on modified manifest, update download without installing, restart, and offline/reconnect. Test a second
-signed release on a machine with the trusted pinned build. Before public distribution also run npm audit and cargo audit
-(with cargo-audit installed), and test monitoring on several Windows systems.
+Install the exe and then start it (from start - not with `cargo run`). Make sure that:
 
-Missing installer source/branding assets in this upload were restored from the earlier supplied project; review those
-against any newer local changes before replacing. No live GitHub changes or version bumps were made.
+- [ ] UAC ok (accept and cancel)
+- [ ] repair works
+- [ ] restarts, goes offline, back online
+- [ ] monitors on various windows
+
+### 3. Publish
+
+Enable release immutability in the repo settings and use protected branches and tags and strong auth. Run:
+
+```powershell
+.\update.ps1 "Improved security and performance dashboard"
+```
+
+This will build and sign the files locally, push the version and tag and wait for windows CI to complete then upload the signed files into an immutable release. The private key never goes to github.
+
+The release consists of the files: pub and old style installers, zip, `latest.json`, `latest.json.sig` and `Release-note.md`.
+
+Should CI or the upload fail then have a look at the tag and the draft release. The local staged files need to match the tag. **NEVER overwrite an immutable release**.
+
+### 4. Test Updates
+
+From a machine running a known good signed build publish another signed release and test that:
+
+- [ ] An update can be downloaded but not installed.
+- [ ] The update installs ok.
+- [ ] A modified manifest is rejected.

@@ -1,28 +1,109 @@
 # Fixable
 
-Windows 10/11 x64 PC care, built with Rust, Tauri 2 and TypeScript. Includes the dashboard, cleanup, storage, app management, system repair, local settings and GitHub update checks. The lockfile resolves Tauri 2.13.1.
-
-## Download Fixable
+PC Care for Windows 10/11(x64) made using Rust, Tauri 2 and TypeScript.
 
 **[Download Fixable for Windows](https://github.com/Aidenthebest6789/Fixable/releases/latest/download/Fixable-Setup.exe)**
 
-The public installer always downloads the latest successfully published stable release. Windows 10/11 x64 users do not need the source code, GitHub CLI, Rust, Node.js, VS Code or a development server. Close Fixable if it is running, run the installer, accept the terms and approve the standard Windows administrator prompt, then launch Fixable from Start. Microsoft Edge WebView2 Evergreen Runtime is required; if it is missing, install the runtime before retrying Setup.
+[Releases](https://github.com/Aidenthebest6789/Fixable/releases) · [Security](SECURITY.md) · [Code signing policy](CODE-SIGNING-POLICY.md) · [Privacy](PRIVACY.md) · [MIT License](LICENSE).
 
-See [Releases](https://github.com/Aidenthebest6789/Fixable/releases) for version history, release notes and manual ZIP downloads. Review the release download and Windows publisher warning before running the installer. The installer and in-app update checks depend on public, immutable GitHub releases, not your development computer.
+## Features
 
-For the website, use that same permanent URL as the download button's link. No per-version website link changes or installer hosting on your own computer are required.
+- Dashboard - Live CPU, Disk, Network
+- Cleanup - Preview before deleting
+- Storage - Read only, Duplicate Finder
+- App Management - Start-up Items, Processes, Programs
+- System Repair - Allowed list of Windows repair tools with logs
+- Updates - Verified against official github releases
 
-## Code signing policy
+No Telemetry, background service or autostart.
 
-[Code signing policy](CODE-SIGNING-POLICY.md) · [Desktop app privacy policy](PRIVACY.md) · [MIT License](LICENSE)
+## To Install
 
-For maintainers: [SignPath setup and release process](docs/SIGNPATH-SETUP.md). The SignPath integration stays inactive until the Foundation approves the project and the maintainer configures it. A signature does not guarantee SmartScreen reputation or bypass Windows UAC.
+1. Download the installer. (Always the latest published stable version)
+2. Close Fixable if it’s running.
+3. Run the installer and agree to the terms and Windows Admin prompt.
+4. Start Fixable from the start menu.
 
-The rest of this README is for building or publishing Fixable from its source.
+You do not need any dev tools just the Microsoft Edge WebView2 Evergreen runtime which windows should have but if not you can get it from the [releases](https://github.com/Aidenthebest6789/Fixable/releases) page.
 
-## Setup on Windows
-Install Node.js LTS, Rust stable MSVC, Visual Studio 2022 Build Tools (Desktop development with C++, Windows SDK), and Microsoft Edge WebView2 Runtime. See https://v2.tauri.app/start/prerequisites/.
-Open the project root in VS Code and use a normal (non-administrator) PowerShell. Fixable’s normal UI runs without elevation; selected privileged maintenance, drive-health, and update helpers request standard Windows UAC approval. Fixable does not bypass UAC.
+Windows might give you an unknown publisher, SmartScreen or UAC prompt. Do not ignore warnings for something you did not download.
+
+### Repair or uninstall
+
+Close down Fixable then go to **Start > Fixable - Uninstall or Repair**
+
+- **Repair Fixable** looks at the exe’s, term’s and maint-logo’s and their recovery versions against the build-time SHA-256 hash and if it finds a good one it will replace the bad one. If none match it will tell you where to get the latest version. It won’t download anything, fix windows or reset any of your settings.
+- **Uninstall Fixable** removes the application. Make sure to re-enable any start-up items that you have disabled if you want them back.
+
+The recovery copy takes up roughly the same amount of space as the actual application.
+
+## How Fixable works
+
+### Permissions and Privacy
+
+Fixable runs as a normal user. Some of the repair, drive-health and update helpers need Windows UAC permission but Fixable does not bypass this. There is no general elevated shell.
+
+The settings and some limited history is kept in local WebView2 storage. The repair output is kept in memory and not uploaded.
+
+### Dashboard
+
+Every 3 seconds while the dashboard is visible and selected. The disk card shows the capacity and what windows reports for read/write speeds. Network is the total. The first sample for cpu and network is not shown.
+
+### Cleanup and Storage
+
+Only recognised temp and http cache files that are old in certain folders will be cleaned up. No AppData or Windows wide searching.
+
+Reparse points, changed files, Hard Links and Locked Files are ignored. The delete is based upon the windows id and handle of the file.
+
+Recycle bin is readonly - Windows deals with the deletion. The duplicate search does not change any files. It just finds dupes which are sha-256 matches.
+
+You can scan within the Downloads, Desktop, Documents, Pictures, Music or Videos folders. When you start the scan, it stops at 100,000 entries or 5,000 results and lets you know. Cancelled scans cannot be deleted.
+
+### App Management
+
+- **Start Up** - Lists Run Registry Keys and Start-up Folders. The supported Reg Entries can be disabled and re-enabled. Manage Start-up Folders, Scheduled Tasks and Packaged Apps via Windows Settings.
+- **Process** - Sampled on-demand and only those that are eligible to be killed off in your session.
+- **Programs** - Validated Machine-wide MSI’s can have their Uninstall Dialog opened. Use Windows Settings for all others.
+
+Note that Fixable does not clean the registry and will not execute any string based Registry commands.
+
+### System repair
+
+The repair commands call the windows system executable’s by their absolute path, not via a shell string. Confirmation is required. The output is shown in the apps console and the app stops you from closing the window whilst running a command.
+
+- **SFC** - Can scan /verify a particular windows file. The result can be extracted from `CBS.log` and put on the desktop (without overwrite). See [here](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sfc).
+- **DISM** - Local sources need to be a matching mounted windows image or `sources\sxs`. No direct wim index syntax.
+- **chkdsk** `/f /r` does not do the dismount and reboot. If the volume is locked then schedule it using the windows tools or use the windows recovery. See [here](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/chkdsk).
+- **bootrec** - Only for information purposes as it needs the Windows RE and could affect booting. Try startup repair and make sure you have a backup and bitlocker recovery key.
+
+### Updates
+
+By default auto-update checks are turned off. The app will just read the release info when it’s visible. Nothing gets installed until you click **Install update**.
+
+Prior to doing the install Fixable makes sure the release is immutable and does some other checks like checking the version, asset names and urls, sha256 and the manifest. Then it does the same check on the installer itself before running it and then restarts. If the release was mutable or any of the checks failed the update will be rejected.
+
+For builds that have an update key there needs to be a valid RSA signature on the update manifest. This is different to Authenticode and stops someone from hacking your GitHub account and releasing something bad.
+
+If the installer terms have changed you will need to agree to them before the files get replaced. If the installer fails just start Fixable up again or run the installer again.
+
+### Code signing
+
+The SignPath signing will remain disabled until the SignPath foundation approves the project and configures it. The signing does not imply any SmartScreen reputation or UAC bypass.
+
+## Development
+
+### Setup
+
+Install:
+
+- Node.js (LTS)
+- Rust (stable MSVC)
+- Visual Studio 2022 Build Tools (**Desktop development with C++**, Windows SDK)
+- Microsoft Edge WebView2 Runtime
+
+See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+In a **non-administrator** PowerShell (in the root of the project):
 
 ```powershell
 rustup default stable-msvc
@@ -30,40 +111,44 @@ npm ci
 cargo run
 ```
 
-Run `cargo run` from the project root or src-tauri. Cargo builds TypeScript and embeds its frontend files, without starting a separate Vite server. Unchanged assets are cached; close the app and run again after source changes. Live reload is disabled. `npm run dev` also launches Cargo with embedded assets. Saving files cannot change a running executable; restarting a developer build compiles local changes. To test GitHub-only updates, launch the installed Start menu copy, not Cargo.
+- First build needs an internet connection.
+- `cargo run` will build and embed the front-end. There is no vite server or live-reload. Restart after making changes. `npm run dev` does the same thing.
+- The VS Code task **Fixable: Run (Cargo)** runs the app.
+- Developer builds do not get any updates. Check updates on the installed version.
+- Do not put a dev server on the net, and only develop in trusted folders.
 
-The root Cargo.toml and Cargo.lock now define the workspace. The old src-tauri/Cargo.lock is obsolete and ignored; the Git push helper removes it from tracking when you confirm your first push. The target directory stays at src-tauri/target so installer paths are unchanged.
+The `Cargo.toml` and `Cargo.lock` in the root define the workspace (lock file resolves tauri@2.13.1). Builds go into `src-tauri/target`.
 
-Run `cargo check --locked`, `cargo test --locked`, and `npm run check` from the root. The first build needs internet. The VS Code task **Fixable: Run (Cargo)** also launches the app.
+### Checks
 
-## Performance
-No service or auto-start. Dashboard samples every 3 seconds only while visible and selected. Disk card shows capacity and Windows-reported read/write rates; network rates are aggregate. First CPU/network sample is not displayed as a value. To measure: build release, open Task Manager (Ctrl+Shift+Esc), expand Fixable and WebView2 processes; wait 30 seconds and record CPU/memory over 2 minutes, then minimize and repeat. <1% idle CPU is a target, not a tested guarantee.
+```powershell
+cargo check --locked
+cargo test --locked
+npm run check
+```
 
-## Status
-The Windows-target Rust type-check and frontend production build passed in Linux; actual Windows runtime, installer creation and native integration tests require Windows. See TESTING.md.
+The rust typecheck and front-end prod build passed on linux. The windows runtime, installer and native-integration tests need to be done on windows (see [TESTING.md](TESTING.md)). Do not release until these pass.
 
-## Stage 2: file safety
-Cleanup uses a preview, explicit selection and confirmation. Only stale, recognized temporary and HTTP cache filenames in allowed roots are eligible. Reparse points, changed files, hard links and locked files are rejected; Windows file identity and handle-based deletion avoid a second path lookup. Results are paged to limit rendering cost. No broad AppData or Windows scanning. Recycle Bin preview is read-only and the native Recycle Bin manages actual removal, rather than clearing unseen items. Storage is read-only; duplicate groups are SHA-256 matches, not a recommendation to remove files. The folder picker offers existing, non-linked Downloads (recommended), Desktop and Documents paths from the current user profile. If Downloads is unavailable, the first available preset is recommended; custom input supports existing folders within Downloads, Desktop, Documents, Pictures, Music or Videos. No scan starts when selecting a folder. Scan caps: 100,000 examined entries and 5,000 results; results indicate truncation. Cancel stops traversal/hash processing; cancelled results cannot be deleted.
+For perf checks do a release build and use task manager to track the cpu and mem usage of the fixable and webview2 process for 2 mins (repeat when minimised). Under 1% idle cpu is the goal (not yet tested).
 
-## Stage 3: manage apps
-Startup manager lists per-user and machine Run registry keys and Startup folders. Enable/disable moves supported values to a Fixable backup key in the same registry hive/view; conflicting names are rejected. Startup folders, scheduled tasks, disabled StartupApproved entries and packaged apps are managed in Windows Settings. No registry cleaning. Restore entries before uninstalling Fixable if desired. Processes are sampled on demand; ending is limited to eligible same-session applications, checks creation time and path on the process handle and requires confirmation. Installed desktop programs are enumerated from uninstall registry keys, with direct MSI uninstall dialog for validated machine MSI product IDs; non-MSI and Store programs use Windows Settings. Fixable never executes arbitrary registry command strings.
+### Build the installer
 
-## Stage 4: System Repair
-Commands are allowlisted Rust process invocations using absolute Windows system executable paths, not shell strings. Stdout and stderr are captured separately and decoded for the in-app console; copy the command and full captured output. No separate CMD window. Changes require confirmation. Commands may consume CPU/disk/network while actively running; they are not background services or started automatically. The app blocks accidental normal window close while a command is running, and does not force-cancel servicing/disk repairs. Windows may run native dialogs for Settings/MSI operations.
+This requires Inno Setup 6.3+.
 
-SFC specific files use /scanfile= and /verifyfile= with an existing file within Windows. Extract SFC results runs findstr against CBS.log (no shell redirection), then offers explicit export to the default Desktop path without overwriting. DISM local source accepts a matching mounted Windows or sources\\sxs directory; direct WIM index syntax is not implemented. CHKDSK /f /r declines dismount/restart scheduling prompts; on a locked system volume use Windows recovery or schedule with Windows tools separately. Bootrec commands are recovery guidance only because they require WinRE and can affect bootability. Use Windows Startup Repair first; use the correct repair for your boot configuration and keep a backup/BitLocker recovery key. Sources: https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sfc and https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/chkdsk .
+```powershell
+winget install --id JRSoftware.InnoSetup -e
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1
+```
 
-## Custom GitHub updater and Inno Setup releases
+The version is taken from `scripts/version.mjs`. The output (`Fixable-Setup.exe`, the manual zip, `Release note.md`, `latest.json`) will be put into `release-dist/`. If the build succeeds then the previous versions are overwritten. Otherwise the files are left untouched.
 
-Official public repository: https://github.com/Aidenthebest6789/Fixable
+Please review the `installer/Terms-of-Service.txt` before distribution. This is a draft and not legal advice.
 
-Fixable checks stable GitHub releases in the existing Software updates page. Checking for updates only retrieves release metadata. Clicking Install update downloads the custom Inno Setup installer after checking the release's immutability, exact asset names/URLs, version, required GitHub SHA-256 digests and custom manifest. It verifies the staged installer again before starting it from the fixed Program Files installation. Fixable exits and the installer waits for its instance lock to clear, replaces the executable and relaunches it. No browser, background service or arbitrary download URL is used. Optional automatic checks are off by default for new settings. A separate pinned RSA update manifest key protects installed clients; SignPath Authenticode is additional protection for Windows executable files.
+## Publishing releases
 
-This is GitHub/TLS and hash-based verification, NOT a publisher code signature. It intentionally refuses mutable releases and missing/mismatched digests. A compromised GitHub account or workflow could still publish a malicious *new* release. Protect your GitHub account and main branch. Windows may show Unknown Publisher, SmartScreen or UAC; never bypass warnings for an untrusted download. Developer builds do not execute updates.
+### One-time setup
 
-### One-time repository setting (for SignPath, also follow the setup guide)
-
-GitHub repository Settings > General > Releases > Enable release immutability. Published immutable release assets and their tags cannot be replaced; this only affects future releases. For a command-line alternative with repository admin permissions:
+Make sure the repo is public (check for secrets/ personal files). Then enable **Settings -> General -> Releases -> Enable release immutability** or use:
 
 ```powershell
 gh auth login --hostname github.com --git-protocol https --web
@@ -71,85 +156,65 @@ gh auth setup-git
 gh api --method PUT -H "X-GitHub-Api-Version: 2026-03-10" repos/Aidenthebest6789/Fixable/immutable-releases
 ```
 
-Keep the repo public. End users do not need a private key, GitHub CLI or SignPath account. Maintainers must preserve the existing local RSA private key; SignPath uses its own protected certificate.
+This just means future releases will be immutable. Be sure to protect your GH account/ main branch and have a safe copy of your current RSA key. Follow the [SignPath setup guide](docs/SIGNPATH-SETUP.md).
 
-### Migration from the older signed updater
+### Publish an Update
 
-After applying the changed-files patch, remove these obsolete project files if present:
+1. Edit the `Release note.md` to have a short list of what actually changed (no need for github compare links). This file is seen in the app, the zip and the Github release.
 
-- setup-updater.ps1
-- scripts/check-updater-config.mjs
-- scripts/package-signed-release.ps1
-- src-tauri/examples/verify_update.rs
-- src-tauri/Cargo.lock (the root Cargo.lock is the authoritative workspace lock)
-
-Do not remove the root Cargo.lock, release.ps1, update-github.ps1, or tauri.conf.json. Keep a backup of any previous signing key if older releases were published. Old signing secrets are unused by the new workflow; you can remove them if you no longer use that updater.
-
-If the original NSIS Fixable is installed, finish any active repair, close it, uninstall it using Windows Installed apps and manually install the first Inno Setup release. Old signed-only clients cannot migrate automatically. The new installer uses a fixed protected location under 64-bit Program Files, which must not be redirected. It creates a Start menu shortcut and offers an optional desktop shortcut, with no auto-start. WebView2 Evergreen Runtime is required; Windows usually includes it. Setup prompts to obtain it separately if missing.
-
-### Installer terms and maintenance
-
-The installer uses Fixable's existing orange/navy artwork, a larger native wizard, and a dedicated Terms of Service page. Edit `installer/Terms-of-Service.txt` before distributing; this is a publisher-review draft, not legal advice. The user must scroll to the bottom and check the consent box. Setup records the SHA-256 of the accepted terms in the machine's installation registry key. In-app silent updates with unchanged terms proceed as before; an update with new or previously unaccepted terms shows a consent dialog before replacing files. Cancelling leaves the old installation intact. A noninteractive installation with no prior matching agreement must be run interactively.
-
-Start > **Fixable - Uninstall or Repair** opens a branded maintenance dialog directly. Close Fixable first. Choose **Repair Fixable** to check the installed executable, terms and maintenance logo and their local recovery copies against the exact build-time SHA-256 hashes. A verified recovery copy can restore a missing or damaged installed file, and a verified installed file can restore its recovery copy. If neither matches, repair reports the failure and points to the official latest installer. It does not download or execute untrusted files, repair Windows itself, or reset user settings. The recovery copy consumes roughly one additional executable's worth of disk space, with no background service or constant scanning. Choose **Uninstall Fixable** for normal removal, or Cancel to leave everything unchanged. Windows controls its own Start right-click Uninstall action; the dedicated shortcut bypasses that Settings route without modifying Windows.
-
-Fresh installations do not automatically launch Fixable, avoiding the previous elevation error at the end of Setup. Start Fixable normally from its shortcut. The existing in-app updater and its verified installer restart path remain in place. For the latest published stable installer, distribute this permanent link:
-
-https://github.com/Aidenthebest6789/Fixable/releases/latest/download/Fixable-Setup.exe
-
-### Local development and installer
-
-```powershell
-npm ci
-cargo run
-```
-
-For building the custom installer locally, install Inno Setup 6.3+ (if not already installed):
-
-```powershell
-winget install --id JRSoftware.InnoSetup -e
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1
-```
-
-This automatically uses the current version checked by `scripts/version.mjs`, builds the x64 release binary, and passes that version to Inno Setup (including the installer's Windows version resource). The generated installer is always `release-dist/Fixable-Setup.exe`. Re-run the same command to replace previous generated release assets after a successful build; old version-suffixed local installers and older generated ZIPs are retired. Unrelated output files are preserved. Save older installer builds elsewhere if you need an archive. A failed compilation leaves the previous output unchanged.
-
-Local output: `Fixable-Setup.exe`, the current version's manual ZIP, `Release note.md` and `latest.json`. The manifest intentionally refers to a versioned compatibility copy that GitHub Actions stages only when preparing publication, so existing installed versions can continue updating.
-
-### Write release notes
-
-Edit `Release note.md` in the project root before each publish. Use a short list of actual changes, without generated GitHub compare links. The file is embedded into the app for offline installed-version notes, included in the manual ZIP, and used as the GitHub release description (SignPath releases append the signing/privacy policy links). The public release also includes it under the URL-safe name `Release-note.md`. When the app checks for a newer release, its Software updates page shows the published notes instead of opening a browser.
-
-### Publishing updates
-
-After initially connecting your public repository and setting release immutability, edit `Release note.md` and run this regular one-command update:
+Run
 
 ```powershell
 .\update.ps1 "Describe your changes"
 ```
 
-Your computer can be turned off after the release is successfully published; GitHub serves the release assets to users. If the repo is private, the publishing script refuses it. Review the repository for secrets or personal files before making it public. The separate commands below are still available for advanced use:
+This will check the visibility and immutability before pushing the tag (and the source is validated by Github actions). If Signpath is used the app, uninstaller and installer will be built and signed there (with manual approval).
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\update-github.ps1 "Switch to custom updater and installer"
-powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 current -Wait
-```
+#### Release Assets
 
-Use current only if the current tag is unused. For future updates or when the current tag already exists:
+| File            | Description                      |
+|-----------------|----------------------------------|
+| `Fixable-Setup.exe` | Public download                  |
+| `Fixable-Setup-vX.Y.Z.exe` | For clients that have been installed    |
+| `Fixable-vX.Y.Z.zip`   | For manual downloads             |
+| `latest.json`       | Update manifest                  |
+| `latest.json.sig`   | The signature of the manifest (needed if the key is pinned) |
+| `Release-note.md`   | The release notes                |
+
+Test this on a windows vm by installing an old version and then updating to the new version from within fixable.
+
+<details><summary>Advanced Publishing Commands</summary>
+
+Push the changes and release the current version if the tag does not exist yet.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\update-github.ps1 "Describe your changes"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 patch -Wait
 ```
 
-The release script validates public visibility and immutability before pushing a tag. GitHub Actions validates the source. Once SignPath is activated, its dedicated workflow builds and signs the app, uninstaller, and installer with independent manual approvals; the local release script retrieves the verified signed installer directly from SignPath, builds the ZIP/manifest, signs the manifest locally, uploads a draft, checks asset hashes, and publishes an immutable release. See [SignPath setup](docs/SIGNPATH-SETUP.md). Assets:
-- Fixable-Setup.exe (unversioned public download; identical to the versioned installer)
-- Fixable-Setup-vX.Y.Z.exe (compatibility copy, verified by previously installed clients)
-- Fixable-vX.Y.Z.zip
-- latest.json
-- Release-note.md
-- latest.json.sig (required for pinned update-signature releases)
+</details>
 
-For end-to-end testing, install the first custom release on a Windows VM, then publish a higher version and start the update inside Fixable. Failure to verify any metadata or download blocks installer launch. If the installer itself fails, the user may need to start Fixable manually or rerun the verified release; the updater does not force process termination or reboot Windows.
+## Migrating from older versions
 
-## Security notes
-The Windows manifest is asInvoker. The normal UI runs with standard-user privileges; fixed privileged helpers request Windows UAC for selected repair, drive-health and update operations. Cleanup and repair actions are confined to specific backend commands rather than general elevated shell access. Do not expose the dev server to the network or develop from an untrusted folder. No automatic launch, server or telemetry. Automatic update checks read only official public GitHub release metadata while visible; user-initiated installation fetches the immutable release and verifies SHA-256 before launch. Do not deploy until Windows tests and real-system testing succeed. Settings and bounded activity history are stored in local WebView2 storage. Repair stdout/stderr are retained in memory until the next command; they are not uploaded.
+<details>
+<summary>For users of the original NSIS installer/old signed-only updater</summary>
+
+Old signed-only clients won’t be able to update themselves. Please finish any repairs, close fixable and uninstall it from windows **installed apps**. Then install the latest version manually. The new installer puts itself in a fixed location under 64-bit program files and provides a start menu shortcut and an option for a desktop shortcut.
+
+</details>
+
+<details>
+<summary>Maintainers moving from the old updater</summary>
+
+Please remove the following:
+
+- `setup-updater.ps1`
+- `scripts/check-updater-config.mjs`
+- `scripts/package-signed-release.ps1`
+- `src-tauri/examples/verify_update.rs`
+- `src-tauri/Cargo.lock`
+
+Keep the top level `Cargo.lock`, `release.ps1`, `update-github.ps1` and `tauri.conf.json`. Backup the old signing key if needed. This new process does not require the old signing keys.
+
+</details>
