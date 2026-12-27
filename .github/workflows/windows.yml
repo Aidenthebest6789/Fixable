@@ -57,6 +57,7 @@ jobs:
           path: |
             release-dist/Fixable-v*.zip
             release-dist/Fixable-Setup-v*.exe
+            release-dist/Fixable-Setup.exe
             release-dist/latest.json
           if-no-files-found: error
   publish:
@@ -78,9 +79,9 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $repo = $env:GITHUB_REPOSITORY
-          $expected = @("Fixable-$tag.zip","Fixable-Setup-$tag.exe","latest.json")
+          $expected = @("Fixable-$tag.zip","Fixable-Setup-$tag.exe","Fixable-Setup.exe","latest.json")
           $files = @(Get-ChildItem -LiteralPath release -File)
-          if ($files.Count -ne 3) { throw "Expected three release assets" }
+          if ($files.Count -ne $expected.Count) { throw "Expected four release assets" }
           foreach ($name in $expected) {
             if (@($files | Where-Object { $_.Name -ceq $name -and $_.Length -gt 0 }).Count -ne 1) { throw "Missing $name" }
           }
@@ -88,6 +89,10 @@ jobs:
           $m = Get-Content -LiteralPath release/latest.json -Raw | ConvertFrom-Json
           $exeHash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($m.schema -ne 1 -or $m.installer_kind -ne 'inno-v1' -or "v$($m.version)" -ne $tag -or $m.name -cne $exe.Name -or $m.sha256 -ne $exeHash -or $m.size -ne $exe.Length -or $m.url -cne "https://github.com/$repo/releases/download/$tag/$($exe.Name)") { throw 'Manifest mismatch' }
+          # Both names must refer to the exact same compiled installer.
+          $publicInstaller = Get-Item -LiteralPath 'release/Fixable-Setup.exe'
+          $publicHash = (Get-FileHash -LiteralPath $publicInstaller.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($publicInstaller.Length -ne $exe.Length -or $publicHash -cne $exeHash) { throw 'Public installer alias mismatch' }
           # All releases for this tag, drafts included.
           function Get-TagReleases {
             $lines = @(gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`")")
@@ -102,7 +107,7 @@ jobs:
           $drafts = @(Get-TagReleases)
           if ($drafts.Count -ne 1) { throw "Expected exactly one draft for $tag" }
           $draft = $drafts[0]
-          if (!$draft.draft -or @($draft.assets).Count -ne 3) { throw 'Draft upload incomplete.' }
+          if (!$draft.draft -or @($draft.assets).Count -ne $expected.Count) { throw 'Draft upload incomplete.' }
           foreach ($f in $files) {
             $asset = @($draft.assets | Where-Object { $_.name -ceq $f.Name -and $_.state -eq 'uploaded' })
             $hash = 'sha256:' + (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -117,3 +122,4 @@ jobs:
             throw 'Published release is not immutable. Fixable will refuse it. Enable release immutability and publish a NEW tag.'
           }
           Write-Host "Published immutable release https://github.com/$repo/releases/tag/$tag"
+          Write-Host "Public installer: https://github.com/$repo/releases/latest/download/Fixable-Setup.exe"

@@ -55,9 +55,8 @@ Name: "{autodesktop}\Fixable"; Filename: "{app}\fixable.exe"; WorkingDir: "{app}
 [Registry]
 Root: HKLM64; Subkey: "SOFTWARE\Fixable\Installation"; ValueType: string; ValueName: "InstallerKind"; ValueData: "inno-v1"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
-[Run]
-Filename: "{app}\fixable.exe"; Description: "Launch Fixable"; WorkingDir: "{app}"; Flags: shellexec nowait postinstall skipifsilent runasoriginaluser
-Filename: "{app}\fixable.exe"; WorkingDir: "{app}"; Flags: shellexec nowait skipifnotsilent runascurrentuser; Check: IsFixableUpdate
+; Fresh installs do not automatically start the elevated application.
+; In-app updates restart through CurStepChanged after successful setup.
 
 [UninstallDelete]
 Type: files; Name: "{app}\.fixable-update-*.exe"
@@ -66,7 +65,7 @@ Type: files; Name: "{app}\.fixable-update-*.exe"
 WelcomeLabel1=Welcome to Fixable
 WelcomeLabel2=Install a lightweight Windows PC care app. Fixable has no background service or automatic startup.%n%nSetup installs Fixable into Program Files and creates a Start menu shortcut.
 FinishedHeadingLabel=Fixable is ready
-FinishedLabel=Fixable has been installed on your PC. Use Software updates to install future releases.
+FinishedLabel=Fixable has been installed on your PC. Open Fixable from the Start menu. Use Software updates to install future releases.
 ClickFinish=Click Finish to close Setup.
 
 [Code]
@@ -151,4 +150,32 @@ begin
   Result := not IsFixableRunning;
   if not Result then
     SuppressibleMsgBox('Close Fixable before uninstalling. Ongoing repairs will not be interrupted.', mbError, MB_OK, IDOK);
+end;
+
+// Relaunch only when an in-app silent update completes successfully.
+// ShellExec lets Windows handle the executable's existing elevation manifest.
+// A failed or declined launch does not invalidate the completed installation.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep <> ssDone then
+    Exit;
+  if not IsFixableUpdate then
+    Exit;
+  if not WizardSilent then
+    Exit;
+
+  if not ShellExec(
+    'open',
+    ExpandConstant('{app}\fixable.exe'),
+    '',
+    ExpandConstant('{app}'),
+    SW_SHOWNORMAL,
+    ewNoWait,
+    ResultCode
+  ) then
+    Log('Fixable automatic restart failed (' + IntToStr(ResultCode) +
+      '): ' + SysErrorMessage(ResultCode) +
+      '. Open Fixable from the Start menu.');
 end;

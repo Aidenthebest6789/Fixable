@@ -147,10 +147,16 @@ try {
     Invoke-Checked 'gh' @('run', 'watch', "$runId", '--repo', $Repo, '--exit-status')
     $release = Read-Checked 'gh' @('api',"repos/$Repo/releases/tags/$tag") | ConvertFrom-Json
     if ($release.draft -or $release.prerelease -or !$release.immutable) { throw 'Release is not public, stable and immutable. Enable immutability and publish a new version.' }
-    foreach ($asset in @("Fixable-$tag.zip", "Fixable-Setup-$tag.exe", "latest.json")) {
+    foreach ($asset in @("Fixable-$tag.zip", "Fixable-Setup-$tag.exe", "Fixable-Setup.exe", "latest.json")) {
         if (@($release.assets | Where-Object { $_.name -ceq $asset -and $_.size -gt 0 -and $_.state -eq 'uploaded' -and $_.digest -match '^sha256:[0-9a-fA-F]{64}$' }).Count -ne 1) { throw "Release is missing a verified asset: $asset." }
     }
+    $publicInstaller = $release.assets | Where-Object { $_.name -ceq 'Fixable-Setup.exe' }
+    $versionedInstaller = $release.assets | Where-Object { $_.name -ceq "Fixable-Setup-$tag.exe" }
+    if ($publicInstaller.size -ne $versionedInstaller.size -or $publicInstaller.digest -ine $versionedInstaller.digest) {
+        throw 'Public installer alias does not match the verified versioned installer.'
+    }
     Write-Host "Published: $($release.html_url)" -ForegroundColor Green
+    Write-Host "Latest installer: https://github.com/$Repo/releases/latest/download/Fixable-Setup.exe"
     Write-Host "Custom Fixable clients can download and install $tag from Software updates."
 }
 finally {
