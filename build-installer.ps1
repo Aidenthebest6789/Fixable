@@ -36,6 +36,8 @@ try {
     if ($LASTEXITCODE -ne 0) {throw 'Rust release build failed.'}
     $binary=Get-Item -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/fixable.exe'
     if ($binary.Length -le 0) {throw 'Release binary is empty.'}
+    node scripts/collect-licenses.mjs (Split-Path -Parent $ISCCPath)
+    if ($LASTEXITCODE -ne 0) {throw 'Third-party license notice collection failed.'}
     $out=New-Item -ItemType Directory -Path 'release-dist' -Force
     # Compile/package away from existing output; a failed build cannot replace it.
     $stage=New-Item -ItemType Directory -Path (Join-Path $out.FullName ('.build-'+[Guid]::NewGuid().ToString('N')))

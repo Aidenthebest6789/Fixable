@@ -43,6 +43,8 @@ pub struct Package {
     pub installer: Asset,
     #[serde(skip)]
     pub manifest: Asset,
+    #[serde(skip)]
+    pub signature: Option<Asset>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Update {
@@ -115,6 +117,11 @@ fn find_package(release: &GithubRelease, latest: &Version) -> Result<Package, St
     if !release.immutable {
         return Err("This GitHub release is not immutable. Automatic installation is blocked; the publisher must enable release immutability and publish a new release.".into());
     }
+    let signature = if crate::update_signature::required()? {
+        let a = asset(release, crate::update_signature::SIG_NAME, crate::update_signature::SIG_BYTES)?;
+        if a.size != crate::update_signature::SIG_BYTES {return Err("Invalid publisher signature size".into());}
+        Some(a)
+    } else {None};
     Ok(Package {
         installer: asset(
             release,
@@ -122,6 +129,7 @@ fn find_package(release: &GithubRelease, latest: &Version) -> Result<Package, St
             MAX_INSTALLER_BYTES,
         )?,
         manifest: asset(release, "latest.json", MAX_MANIFEST_BYTES)?,
+        signature,
     })
 }
 pub fn interpret(release: GithubRelease, current: Version) -> Result<Update, String> {
@@ -197,13 +205,13 @@ mod tests {
             draft: false,
             prerelease: false,
             immutable: true,
-            assets: ["Fixable-Setup-v0.10.0.exe", "latest.json"]
+            assets: ["Fixable-Setup-v0.10.0.exe", "latest.json", crate::update_signature::SIG_NAME]
                 .iter()
                 .enumerate()
                 .map(|(i, n)| GithubAsset {
                     id: (i + 1) as u64,
                     name: n.to_string(),
-                    size: 1234,
+                    size: if *n == crate::update_signature::SIG_NAME { crate::update_signature::SIG_BYTES } else { 1234 },
                     state: "uploaded".into(),
                     browser_download_url: package_url(tag, n),
                     digest: Some(format!("sha256:{}", "a".repeat(64))),
@@ -239,7 +247,7 @@ mod tests {
     #[test]
     fn rejects_missing_duplicate_oversized_and_wrong_url() {
         let mut r = fixture();
-        r.assets.pop();
+        r.assets.remove(1);
         assert!(!interpret(r, current()).unwrap().available);
         let mut r = fixture();
         r.assets[0].size = MAX_INSTALLER_BYTES + 1;

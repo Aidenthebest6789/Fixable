@@ -13,7 +13,7 @@ let started = false, notifiedVersion = "", autoRunning = false, autoRetryAt = 0;
 function publish() { for (const l of listeners) l() }
 export function updateSnapshot(): Readonly<Snapshot> { return state }
 export function subscribeUpdates(l: () => void): () => void { listeners.add(l); l(); return () => { listeners.delete(l) } }
-export function automaticUpdates() { try { return localStorage.getItem("fixable-auto-updates") !== "off" } catch { return true } }
+export function automaticUpdates() { try { const saved = localStorage.getItem("fixable-auto-updates"); return saved === "on" || (saved === null && state.autoInstall) } catch { return false } }
 export function setAutomaticUpdates(on: boolean) { try { localStorage.setItem("fixable-auto-updates", on ? "on" : "off") } catch { } publish(); if (on) void automaticCheck() }
 export async function setAutomaticInstall(on: boolean) {
     if (!state.canInstall || state.prefBusy) return;
@@ -21,7 +21,7 @@ export async function setAutomaticInstall(on: boolean) {
     try {
         state.autoInstall = await invoke<boolean>("set_auto_install", { enabled: on });
         record("Settings", "Automatic update installation " + (state.autoInstall ? "enabled" : "disabled"));
-        if (state.autoInstall) autoRetryAt = 0;
+        if (state.autoInstall) { autoRetryAt = 0; if (!automaticUpdates()) setAutomaticUpdates(true) }
     } catch (e) { toast("Could not save update preference. " + error(e)) }
     finally { state.prefBusy = false; publish() }
     if (state.autoInstall) void automaticCheck();
@@ -83,6 +83,7 @@ export async function installAvailableUpdate(automatic = false): Promise<boolean
         return true;
     } catch (e) {
         state.failure = error(e); state.installing = false; state.busy = false;
+        if (automatic && /cancel|approval|elevation/i.test(state.failure)) autoRetryAt = Date.now() + CHECK_INTERVAL_MS;
         try {
             const p = await invoke<Progress | null>("update_progress");
             state.ready = p?.stage === "ready" && p.version === r.latest;
@@ -126,7 +127,7 @@ async function automaticCheck() {
         if (!state.ready && automaticUpdates() && (!state.lastAttempt || Date.now() - state.lastAttempt >= CHECK_INTERVAL_MS)) {
             await checkForUpdates(false);
         }
-        if (!state.autoInstall || !state.canInstall || state.busy || !state.result?.available || Date.now() < autoRetryAt || !await visibleForAutomaticWork()) return;
+        if (!automaticUpdates() || !state.autoInstall || !state.canInstall || state.busy || !state.result?.available || Date.now() < autoRetryAt || !await visibleForAutomaticWork()) return;
         autoRetryAt = Date.now() + AUTO_RETRY_MS;
         // A maintenance gate rejects the operation while any repair/scan is running.
         if (!state.ready && !await downloadAvailableUpdate(true)) return;

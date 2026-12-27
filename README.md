@@ -10,13 +10,19 @@ The public installer always downloads the latest successfully published stable r
 
 See [Releases](https://github.com/Aidenthebest6789/Fixable/releases) for version history, release notes and manual ZIP downloads. Review the release download and Windows publisher warning before running the installer. The installer and in-app update checks depend on public, immutable GitHub releases, not your development computer.
 
-For a future website, use that same permanent URL as the download button's link. No per-version website link changes or installer hosting on your own computer are required.
+For the website, use that same permanent URL as the download button's link. No per-version website link changes or installer hosting on your own computer are required.
+
+## Code signing policy
+
+[Code signing policy](CODE-SIGNING-POLICY.md) · [Desktop app privacy policy](PRIVACY.md) · [MIT License](LICENSE)
+
+For maintainers: [SignPath setup and release process](docs/SIGNPATH-SETUP.md). The SignPath integration stays inactive until the Foundation approves the project and the maintainer configures it. A signature does not guarantee SmartScreen reputation or bypass Windows UAC.
 
 The rest of this README is for building or publishing Fixable from its source.
 
 ## Setup on Windows
 Install Node.js LTS, Rust stable MSVC, Visual Studio 2022 Build Tools (Desktop development with C++, Windows SDK), and Microsoft Edge WebView2 Runtime. See https://v2.tauri.app/start/prerequisites/.
-Open the project root in VS Code and use an Administrator PowerShell (Fixable requests UAC). Windows controls elevation: Fixable does not bypass UAC or modify its settings. Launching from an already elevated terminal avoids a separate elevation prompt for the app. An ordinary terminal can get Windows error 740.
+Open the project root in VS Code and use a normal (non-administrator) PowerShell. Fixable’s normal UI runs without elevation; selected privileged maintenance, drive-health, and update helpers request standard Windows UAC approval. Fixable does not bypass UAC.
 
 ```powershell
 rustup default stable-msvc
@@ -51,11 +57,11 @@ SFC specific files use /scanfile= and /verifyfile= with an existing file within 
 
 Official public repository: https://github.com/Aidenthebest6789/Fixable
 
-Fixable checks stable GitHub releases in the existing Software updates page. Checking for updates only retrieves release metadata. Clicking Install update downloads the custom Inno Setup installer after checking the release's immutability, exact asset names/URLs, version, required GitHub SHA-256 digests and custom manifest. It verifies the staged installer again before starting it from the fixed Program Files installation. Fixable exits and the installer waits for its instance lock to clear, replaces the executable and relaunches it. No browser, background service, arbitrary download URL or signing-key setup is used. Automatic checks only announce updates.
+Fixable checks stable GitHub releases in the existing Software updates page. Checking for updates only retrieves release metadata. Clicking Install update downloads the custom Inno Setup installer after checking the release's immutability, exact asset names/URLs, version, required GitHub SHA-256 digests and custom manifest. It verifies the staged installer again before starting it from the fixed Program Files installation. Fixable exits and the installer waits for its instance lock to clear, replaces the executable and relaunches it. No browser, background service or arbitrary download URL is used. Optional automatic checks are off by default for new settings. A separate pinned RSA update manifest key protects installed clients; SignPath Authenticode is additional protection for Windows executable files.
 
 This is GitHub/TLS and hash-based verification, NOT a publisher code signature. It intentionally refuses mutable releases and missing/mismatched digests. A compromised GitHub account or workflow could still publish a malicious *new* release. Protect your GitHub account and main branch. Windows may show Unknown Publisher, SmartScreen or UAC; never bypass warnings for an untrusted download. Developer builds do not execute updates.
 
-### One-time repository setting (no signing keys)
+### One-time repository setting (for SignPath, also follow the setup guide)
 
 GitHub repository Settings > General > Releases > Enable release immutability. Published immutable release assets and their tags cannot be replaced; this only affects future releases. For a command-line alternative with repository admin permissions:
 
@@ -65,7 +71,7 @@ gh auth setup-git
 gh api --method PUT -H "X-GitHub-Api-Version: 2026-03-10" repos/Aidenthebest6789/Fixable/immutable-releases
 ```
 
-Keep the repo public. No Tauri private key, password, public key, repository signing secret, paid code-signing certificate or GitHub CLI on end-user computers is required.
+Keep the repo public. End users do not need a private key, GitHub CLI or SignPath account. Maintainers must preserve the existing local RSA private key; SignPath uses its own protected certificate.
 
 ### Migration from the older signed updater
 
@@ -111,7 +117,7 @@ Local output: `Fixable-Setup.exe`, the current version's manual ZIP, `Release no
 
 ### Write release notes
 
-Edit `Release note.md` in the project root before each publish. Use a short list of actual changes, without generated GitHub compare links. The file is embedded into the app for offline installed-version notes, included in the manual ZIP, and used verbatim as the GitHub release description. The public release also includes it under the URL-safe name `Release-note.md`. When the app checks for a newer release, its Software updates page shows the published notes instead of opening a browser.
+Edit `Release note.md` in the project root before each publish. Use a short list of actual changes, without generated GitHub compare links. The file is embedded into the app for offline installed-version notes, included in the manual ZIP, and used as the GitHub release description (SignPath releases append the signing/privacy policy links). The public release also includes it under the URL-safe name `Release-note.md`. When the app checks for a newer release, its Software updates page shows the published notes instead of opening a browser.
 
 ### Publishing updates
 
@@ -135,14 +141,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\update-github.ps1 "Describ
 powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 patch -Wait
 ```
 
-The release script validates public visibility and immutability before pushing a tag. GitHub Actions runs tests, compiles the Inno installer, packages its manual ZIP and release manifest, uploads a draft, compares GitHub's recorded upload digests with local SHA-256, then publishes and confirms immutability. Assets:
+The release script validates public visibility and immutability before pushing a tag. GitHub Actions validates the source. Once SignPath is activated, its dedicated workflow builds and signs the app, uninstaller, and installer with independent manual approvals; the local release script retrieves the verified signed installer directly from SignPath, builds the ZIP/manifest, signs the manifest locally, uploads a draft, checks asset hashes, and publishes an immutable release. See [SignPath setup](docs/SIGNPATH-SETUP.md). Assets:
 - Fixable-Setup.exe (unversioned public download; identical to the versioned installer)
-- Fixable-Setup-vX.Y.Z.exe (compatibility copy generated in CI only, verified by previously installed clients)
+- Fixable-Setup-vX.Y.Z.exe (compatibility copy, verified by previously installed clients)
 - Fixable-vX.Y.Z.zip
 - latest.json
 - Release-note.md
+- latest.json.sig (required for pinned update-signature releases)
 
 For end-to-end testing, install the first custom release on a Windows VM, then publish a higher version and start the update inside Fixable. Failure to verify any metadata or download blocks installer launch. If the installer itself fails, the user may need to start Fixable manually or rerun the verified release; the updater does not force process termination or reboot Windows.
 
 ## Security notes
-The Windows manifest requests administrator privileges on launch per the project requirement. This differs from per-action UAC; a standard user supplying another administrator account may see that account’s profile and startup entries, not their own. all cleanup and repair actions are confined to specific backend commands rather than general elevated shell access. Do not expose the dev server to the network or develop from an untrusted folder. No automatic launch, server or telemetry. Automatic update checks read only official public GitHub release metadata while visible; user-initiated installation fetches the immutable release and verifies SHA-256 before launch. Do not deploy until Windows tests and real-system testing succeed. Settings and bounded activity history are stored in local WebView2 storage. Repair stdout/stderr are retained in memory until the next command; they are not uploaded.
+The Windows manifest is asInvoker. The normal UI runs with standard-user privileges; fixed privileged helpers request Windows UAC for selected repair, drive-health and update operations. Cleanup and repair actions are confined to specific backend commands rather than general elevated shell access. Do not expose the dev server to the network or develop from an untrusted folder. No automatic launch, server or telemetry. Automatic update checks read only official public GitHub release metadata while visible; user-initiated installation fetches the immutable release and verifies SHA-256 before launch. Do not deploy until Windows tests and real-system testing succeed. Settings and bounded activity history are stored in local WebView2 storage. Repair stdout/stderr are retained in memory until the next command; they are not uploaded.

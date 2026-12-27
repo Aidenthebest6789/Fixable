@@ -1,3 +1,4 @@
+import { notificationsEnabled, setNotifications } from "./monitor";
 import installedReleaseNotes from "../Release note.md?raw";
 import { logoUrl, $, esc, toast, confirmAction, record, Page, LogEntry, bytes } from "./ui";
 import { REPOSITORY, automaticUpdates, setAutomaticUpdates, updateSnapshot, subscribeUpdates, checkForUpdates, downloadAvailableUpdate, installAvailableUpdate, setAutomaticInstall } from "./update-client";
@@ -5,7 +6,8 @@ export const settingsPage: Page = {
     title: "Settings", icon: "⚙", description: "Personalize Fixable and review activity", render(host) {
         const theme = localStorage.getItem("fixable-theme") || "light";
         host.innerHTML = `<div class="stack"><section class="card stack"><h2>Appearance</h2><label class="field">App theme <select id="theme"><option value="light" ${theme === "light" ? "selected" : ""}>Light</option><option value="dark" ${theme === "dark" ? "selected" : ""}>Dark</option><option value="system" ${theme === "system" ? "selected" : ""}>Follow Windows</option></select></label><p class="muted">Changes apply immediately.</p></section>
- <section class="card stack"><h2>Software updates</h2><label class="spread update-pref"><span><strong>Automatically install updates</strong><p class="muted">When enabled, Fixable downloads verified updates and restarts when maintenance is idle. Off: you choose when to download and restart.</p></span><input type="checkbox" id="settings-auto-install" disabled></label><small id="settings-auto-install-note" class="muted"></small></section>
+ <section class="card stack"><h2>Software updates</h2><label class="spread update-pref"><span><strong>Automatically install updates</strong><p class="muted">When enabled, Fixable also enables automatic update checks, downloads verified updates and restarts when maintenance is idle, with normal Windows approval. Disabling automatic checks pauses automatic installation. Off: you choose when to download and restart.</p></span><input type="checkbox" id="settings-auto-install" disabled></label><small id="settings-auto-install-note" class="muted"></small></section>
+ <section class="card stack"><h2>Notifications</h2><label class="spread update-pref"><span><strong>Health and resource alerts</strong><p class="muted">Notify after sustained high resource usage or reported drive warnings.</p></span><input type="checkbox" id="health-notifications"></label></section>
  <section class="card stack"><h2>Privacy and performance</h2><div class="list-row spread"><div><strong>Background service</strong><p class="muted">Fixable runs only when opened.</p></div><span class="badge">None</span></div><div class="list-row spread"><div><strong>Auto-start</strong><p class="muted">No startup entry is installed.</p></div><span class="badge">Off</span></div><div class="list-row spread"><div><strong>Telemetry</strong><p class="muted">No activity or PC data is uploaded.</p></div><span class="badge">Off</span></div><div class="list-row"><strong>Measure resource use</strong><p class="muted">Open Task Manager with Ctrl+Shift+Esc. Expand Fixable and WebView2, wait 30 seconds, record CPU and memory for 2 minutes, then minimize and repeat. The idle target is under 1% CPU; results depend on your PC.</p></div></section>
  <section class="card stack"><div class="spread"><h2>Activity log</h2><div class="row"><button id="copy-log">Copy log</button><button id="clear-log" class="danger">Clear log</button></div></div><p class="muted">Stored locally, up to 250 actions. Command output is not stored in this log.</p><div id="log"></div></section>
  <section class="card"><div class="row"><img src="${logoUrl}" width="42" height="42" alt=""><div><h2 id="about-version">Fixable</h2><p class="muted">Windows 10/11 · Rust / Tauri 2</p></div></div></section></div>`;
@@ -15,10 +17,11 @@ export const settingsPage: Page = {
         $("clear-log").onclick = async () => { if (await confirmAction("Clear activity history?", "This removes only Fixable's local activity log.")) { localStorage.removeItem("fixable-log"); draw(); toast("Activity log cleared") } };
         $("copy-log").onclick = async () => { try { await navigator.clipboard.writeText(get().map(l => l.time + " " + l.action + " — " + l.detail).join("\n")); toast("Activity log copied") } catch { toast("Clipboard not available") } };
         draw();
+        const notifications = $<HTMLInputElement>("health-notifications"); notifications.checked = notificationsEnabled(); notifications.onchange = () => setNotifications(notifications.checked);
         const auto = $<HTMLInputElement>("settings-auto-install");
         auto.onchange = async () => {
             const on = auto.checked;
-            if (on && !await confirmAction("Enable automatic update installation?", "Fixable will download verified stable updates and automatically close and reopen when installation is safe. You can switch this off at any time before the installer starts.")) {
+            if (on && !await confirmAction("Enable automatic update installation?", "Fixable will download verified stable updates and request administrator approval when installation is safe and then close and reopen. You can switch this off at any time before the installer starts.")) {
                 auto.checked = updateSnapshot().autoInstall; return;
             }
             await setAutomaticInstall(on);
@@ -50,7 +53,7 @@ export const updatesPage: Page = {
   <div><dt>Download size</dt><dd id="update-size">—</dd></div>
  </dl></section>
  <section class="card stack"><div class="spread"><h2>Installed release notes</h2><span id="release-date" class="muted"></span></div><div id="release" class="release-notes muted">Reading release notes…</div></section>
- <section class="card stack"><h2>Update preferences</h2><label class="spread update-pref"><span><strong>Automatically check for updates</strong><p class="muted">Check every 10 minutes while Fixable is open and visible. Checking alone never modifies the installed app.</p></span><input type="checkbox" id="auto-updates" ${automaticUpdates() ? "checked" : ""}></label><div class="update-source"><strong>Official update source</strong><span class="muted">${esc(REPOSITORY)}</span><small>GitHub release immutability and SHA-256 checks are required before installation.</small></div></section></div>`;
+ <section class="card stack"><h2>Update preferences</h2><label class="spread update-pref"><span><strong>Automatically check for updates</strong><p class="muted">Optional: contacts GitHub every 10 minutes while Fixable is open and visible. Checking alone never modifies the installed app.</p></span><input type="checkbox" id="auto-updates" ${automaticUpdates() ? "checked" : ""}></label><div class="update-source"><strong>Official update source</strong><span class="muted">${esc(REPOSITORY)}</span><small>GitHub release immutability and SHA-256 checks are required before installation.</small></div></section></div>`;
         let lastRelease = "";
         function draw() {
             const s = updateSnapshot(), r = s.result, p = s.progress;

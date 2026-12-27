@@ -1,4 +1,4 @@
-// Elevate only the real app entry point, not the Cargo test harness.
+// Request ordinary Windows UAC only for allowlisted helper operations.
 // No compatibility shims, service, scheduled task, password storage, or UAC bypass.
 use std::{
     ffi::{c_void, OsStr},
@@ -17,10 +17,8 @@ const SEE_MASK_FLAG_NO_UI: u32 = 0x0000_0400;
 const SW_SHOWNORMAL: i32 = 1;
 const COINIT_APARTMENTTHREADED: u32 = 0x2;
 const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
-const RETRY_MARKER: &str = "--fixable-internal-elevation";
 
 pub enum Launch {
-    Ready,
     Relaunched,
     Cancelled,
 }
@@ -75,7 +73,7 @@ extern "system" {
     fn CoUninitialize();
 }
 
-fn is_elevated() -> io::Result<bool> {
+pub fn is_elevated() -> io::Result<bool> {
     let mut token: Handle = null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
@@ -143,34 +141,21 @@ fn append_quoted(output: &mut Vec<u16>, arg: &OsStr) {
     output.push(QUOTE);
 }
 
-pub fn ensure_admin() -> io::Result<Launch> {
-    if is_elevated()? {
-        return Ok(Launch::Ready);
-    }
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    // This marker is NOT an authorization token. It only prevents a second
-    // UAC request if Windows unexpectedly started the child unelevated.
-    if args.iter().any(|arg| arg.as_os_str() == OsStr::new(RETRY_MARKER)) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Windows did not grant administrator access.",
-        ));
-    }
-
+/// Request ordinary Windows UAC for a narrow, fixed helper invocation.
+/// Callers construct all arguments; no shell or arbitrary executable is accepted.
+pub fn launch_admin(args: &[std::ffi::OsString]) -> io::Result<Launch> {
     let exe = std::env::current_exe()?;
     let file = wide(exe.as_os_str());
-    let dir = exe.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotFound, "Fixable installation folder unavailable")
-    })?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Fixable folder unavailable"))?;
     let directory = wide(dir.as_os_str());
     let verb = wide(OsStr::new("runas"));
     let mut params = Vec::new();
-    for arg in &args {
+    for arg in args {
         append_quoted(&mut params, arg.as_os_str());
     }
-    append_quoted(&mut params, OsStr::new(RETRY_MARKER));
     params.push(0);
-
     // This short-lived, unelevated launcher uses normal Windows UAC. It
     // never runs the main app or any system command itself.
     let hr = unsafe {
@@ -182,7 +167,10 @@ pub fn ensure_admin() -> io::Result<Launch> {
     if hr < 0 {
         return Err(io::Error::new(
             io::ErrorKind::Other,
-            format!("Windows Shell initialization failed (HRESULT 0x{:08X}).", hr as u32),
+            format!(
+                "Windows Shell initialization failed (HRESULT 0x{:08X}).",
+                hr as u32
+            ),
         ));
     }
     // SAFETY: C-layout struct contains only integers and raw pointers. Its
@@ -222,7 +210,10 @@ mod tests {
             append_quoted(&mut args, OsStr::new(arg));
         }
         let actual = String::from_utf16(&args).unwrap();
-        assert_eq!(actual, r#""C:\Program Files\Fixable\\" "" "a\"b" "name & whoami""#);
+        assert_eq!(
+            actual,
+            r#""C:\Program Files\Fixable\\" "" "a\"b" "name & whoami""#
+        );
     }
 
     #[test]

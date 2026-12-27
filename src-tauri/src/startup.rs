@@ -59,7 +59,7 @@ fn collect() -> (Vec<StartupEntry>, Vec<Ref>) {
                     } else {
                         "Unsupported registry value type".into()
                     };
-                    let editable = matches!(value.vtype, REG_SZ | REG_EXPAND_SZ);
+                    let editable = scope == "Current user" && matches!(value.vtype, REG_SZ | REG_EXPAND_SZ);
                     let id = NEXT_STARTUP_ID.fetch_add(1, Ordering::Relaxed);
                     refs.push(Ref {
                         id,
@@ -153,6 +153,7 @@ pub async fn toggle_startup(
         if enable == item.enabled {
             return Err("Entry already in requested state".into());
         }
+        if item.scope != "Current user" {return Err("Manage machine-wide startup entries in Windows Settings.".into());}
         let (hive, view) = root(&item.scope)?;
         let (source, target) = if enable { (BACKUP, RUN) } else { (RUN, BACKUP) };
         let from = hive

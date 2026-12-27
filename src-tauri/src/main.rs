@@ -2,7 +2,6 @@
 
 use std::process::ExitCode;
 
-mod elevation;
 
 /// Single-instance guard built on a named Windows mutex.
 mod single_instance {
@@ -113,20 +112,25 @@ mod single_instance {
 }
 
 fn main() -> ExitCode {
-    // Test harnesses have their own entry point and never call this function.
-    // cargo run is already elevated by the custom runner; the installed app
-    // still requests normal UAC approval before any maintenance code starts.
-    match elevation::ensure_admin() {
-        Ok(elevation::Launch::Ready) => {}
-        Ok(elevation::Launch::Relaunched | elevation::Launch::Cancelled) => {
-            return ExitCode::SUCCESS;
-        }
-        Err(error) => {
-            single_instance::show_error(&format!(
-                "Fixable requires administrator permissions to run maintenance operations.\n\n{error}"
-            ));
-            return ExitCode::FAILURE;
-        }
+    // Normal UI never requests elevation. Only fixed headless helpers may run elevated.
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len()==1 && args[0]=="--fixable-disk-probe" {
+        return if fixable_lib::run_disk_probe().is_ok(){ExitCode::SUCCESS}else{ExitCode::FAILURE};
+    }
+    if matches!(args.first().and_then(|a|a.to_str()),Some("--fixable-repair-helper"|"--fixable-update-helper"|"--fixable-drive-health-helper")) {
+        return match fixable_lib::run_helper(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                // Repair errors normally travel through its pipe; startup/update errors remain visible.
+                single_instance::show_error(&error);
+                ExitCode::FAILURE
+            }
+        };
+    }
+    match fixable_lib::ui_is_elevated() {
+        Ok(false)=>{},
+        Ok(true)=>{single_instance::show_error(&"Open Fixable normally from Start (not Run as administrator). Only the repair, drive health check and update helpers need elevation.");return ExitCode::FAILURE;},
+        Err(e)=>{single_instance::show_error(&e);return ExitCode::FAILURE;}
     }
     let _guard = match single_instance::acquire() {
         Ok(guard) => guard,

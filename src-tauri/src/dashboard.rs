@@ -204,6 +204,7 @@ struct FastMonitor {
     multi_group: bool,
     group_counter: Option<GroupCounter>,
     group_attempt: Option<Instant>,
+    cached: Option<(Instant, Option<f64>, &'static str)>,
 }
 impl FastMonitor {
     fn new() -> Self {
@@ -213,6 +214,7 @@ impl FastMonitor {
             multi_group: unsafe { GetActiveProcessorGroupCount() } > 1,
             group_counter: None,
             group_attempt: None,
+            cached: None,
         }
     }
     fn cpu(&mut self) -> (Option<f64>, &'static str) {
@@ -249,12 +251,20 @@ impl FastMonitor {
     }
     fn reset(&mut self) {
         self.previous = None;
+        self.cached = None;
         if let Some(counter) = &mut self.group_counter {
             counter.last = None;
         }
     }
     fn sample(&mut self) -> PerformanceSnapshot {
-        let (cpu, cpu_status) = self.cpu();
+        let (cpu, cpu_status) =
+            if let Some((_, v, s)) = self.cached.filter(|(t, _, _)| t.elapsed() < MIN_CPU_WINDOW) {
+                (v, s)
+            } else {
+                let (v, s) = self.cpu();
+                self.cached = Some((Instant::now(), v, s));
+                (v, s)
+            };
         PerformanceSnapshot {
             cpu,
             cpu_status,
@@ -279,7 +289,14 @@ pub struct Drive {
     write_rate: f64,
 }
 #[derive(Clone, Serialize)]
+struct NetRate {
+    name: String,
+    rx: f64,
+    tx: f64,
+}
+#[derive(Clone, Serialize)]
 pub struct IoSnapshot {
+    interfaces: Vec<NetRate>,
     rx: f64,
     tx: f64,
     disks: Vec<Drive>,
@@ -290,6 +307,7 @@ struct IoMonitor {
     nets: Networks,
     disks: Disks,
     last: Option<Instant>,
+    last_disks: Option<Instant>,
     cached: Option<IoSnapshot>,
 }
 impl IoMonitor {
@@ -298,6 +316,7 @@ impl IoMonitor {
             nets: Networks::new(),
             disks: Disks::new(),
             last: None,
+            last_disks: None,
             cached: None,
         }
     }
@@ -305,13 +324,23 @@ impl IoMonitor {
         let now = Instant::now();
         let elapsed = self.last.map(|last| now.duration_since(last));
         // A quick page revisit should not force a repeated volume enumeration.
-        if elapsed.is_some_and(|d| d < Duration::from_secs(4)) {
+        if elapsed.is_some_and(|d| d < Duration::from_millis(800)) {
             if let Some(cached) = &self.cached {
                 return cached.clone();
             }
         }
         self.nets.refresh(true);
-        self.disks.refresh(true);
+        let refresh_disks = self
+            .last_disks
+            .map_or(true, |last| last.elapsed() >= Duration::from_secs(5));
+        let disk_seconds = self
+            .last_disks
+            .map_or(5.0, |last| last.elapsed().as_secs_f64())
+            .max(0.25);
+        if refresh_disks {
+            self.disks.refresh(true);
+            self.last_disks = Some(now);
+        }
         self.last = Some(now);
         let seconds = elapsed.map_or(1.0, |d| d.as_secs_f64()).max(0.25);
         let (rx, tx) = self.nets.iter().fold((0u64, 0u64), |(rx, tx), (_, n)| {
@@ -321,20 +350,35 @@ impl IoMonitor {
             )
         });
         let snapshot = IoSnapshot {
-            rx: rx as f64 / seconds,
-            tx: tx as f64 / seconds,
-            disks: self
-                .disks
-                .list()
+            interfaces: self
+                .nets
                 .iter()
-                .map(|d| Drive {
-                    name: d.mount_point().to_string_lossy().into_owned(),
-                    total: d.total_space(),
-                    free: d.available_space(),
-                    read_rate: d.usage().read_bytes as f64 / seconds,
-                    write_rate: d.usage().written_bytes as f64 / seconds,
+                .map(|(name, net)| NetRate {
+                    name: name.to_string(),
+                    rx: net.received() as f64 / seconds,
+                    tx: net.transmitted() as f64 / seconds,
                 })
                 .collect(),
+            rx: rx as f64 / seconds,
+            tx: tx as f64 / seconds,
+            disks: if !refresh_disks {
+                self.cached
+                    .as_ref()
+                    .map(|s| s.disks.clone())
+                    .unwrap_or_default()
+            } else {
+                self.disks
+                    .list()
+                    .iter()
+                    .map(|d| Drive {
+                        name: d.mount_point().to_string_lossy().into_owned(),
+                        total: d.total_space(),
+                        free: d.available_space(),
+                        read_rate: d.usage().read_bytes as f64 / disk_seconds,
+                        write_rate: d.usage().written_bytes as f64 / disk_seconds,
+                    })
+                    .collect()
+            },
             os: self
                 .cached
                 .as_ref()

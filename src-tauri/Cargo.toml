@@ -3,6 +3,7 @@ name = "fixable"
 version = "0.1.10"
 description = "Lightweight Windows PC care"
 edition = "2021"
+license = "MIT"
 
 [lib]
 name = "fixable_lib"
@@ -19,7 +20,11 @@ sysinfo = "0.33"
 sha2 = "0.10"
 winreg = "0.55"
 semver = "1"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "default-tls"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "blocking",
+    "json",
+    "default-tls",
+] }
 
 [features]
 default = ["custom-protocol"]

@@ -2,7 +2,8 @@
   "identifier": "main-local",
   "description": "Only local desktop window APIs",
   "windows": [
-    "main"
+    "main",
+    "performance-overlay"
   ],
   "permissions": [
     "core:window:allow-is-minimized",

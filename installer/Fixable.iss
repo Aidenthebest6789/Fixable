@@ -31,6 +31,13 @@ MinVersion=10.0
 OutputDir=..\release-dist
 OutputBaseFilename=Fixable-Setup
 VersionInfoVersion={#AppVersion}.0
+VersionInfoProductName=Fixable
+VersionInfoProductVersion={#AppVersion}.0
+VersionInfoProductTextVersion={#AppVersion}
+#ifdef SignPathUninstallerDir
+SignedUninstaller=yes
+SignedUninstallerDir={#SignPathUninstallerDir}
+#endif
 SetupIconFile=..\src-tauri\icons\fixable.ico
 UninstallDisplayIcon={app}\fixable.exe
 WizardStyle=modern
@@ -56,6 +63,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 ; Terms are stored first for fast, consent-only extraction before any install.
 Source: "Terms-of-Service.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\PRIVACY.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\release-dist\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "wizard-small.bmp"; DestDir: "{app}"; DestName: "maintenance-logo.bmp"; Flags: ignoreversion
 Source: "{#AppExeSource}"; DestDir: "{app}"; Flags: ignoreversion
 ; Compressed duplicates are installed in protected Program Files for offline repair.
@@ -208,10 +218,9 @@ begin
   if not WizardSilent then
     Exit;
 
-  if not ShellExec(
-    'open',
-    ExpandConstant('{app}\fixable.exe'),
-    '',
+  if not ExecAsOriginalUser(
+    ExpandConstant('{win}\explorer.exe'),
+    '"' + ExpandConstant('{app}\fixable.exe') + '"',
     ExpandConstant('{app}'),
     SW_SHOWNORMAL,
     ewNoWait,

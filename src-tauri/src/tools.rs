@@ -18,6 +18,8 @@ struct Job {
     command: String,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
     exit: Option<i32>,
     error: Option<String>,
     revision: u64,
@@ -58,6 +60,30 @@ extern "system" {
     ) -> i32;
 }
 const LIVE_OUTPUT_BYTES: usize = 128 * 1024;
+const CAPTURE_LIMIT: usize = 4 * 1024 * 1024;
+// Trim in large chunks rather than shifting 4 MiB for every pipe read.
+fn append_bounded(data: &mut Vec<u8>, truncated: &mut bool, bytes: &[u8]) {
+    if bytes.len() >= CAPTURE_LIMIT {
+        data.clear(); data.extend_from_slice(&bytes[bytes.len()-CAPTURE_LIMIT..]); *truncated=true; return;
+    }
+    if data.len() + bytes.len() > CAPTURE_LIMIT {
+        let utf16 = looks_utf16(data);
+        let mut discard = data.len().saturating_sub(CAPTURE_LIMIT / 2);
+        if utf16 { discard += discard % 2; }
+        data.drain(..discard);
+        *truncated=true;
+    }
+    data.extend_from_slice(bytes);
+}
+fn capture(j: &mut Job, stderr: bool, bytes: &[u8]) {
+    if stderr {append_bounded(&mut j.stderr,&mut j.stderr_truncated,bytes);}
+    else {append_bounded(&mut j.stdout,&mut j.stdout_truncated,bytes);}
+    j.revision += 1;
+}
+fn captured_text(bytes: &[u8], truncated: bool, live: bool) -> String {
+    let text=if live {decode_live(bytes)} else {decode(bytes)};
+    if truncated {format!("[Fixable] Output limit reached; earlier output was discarded.\n{text}")} else {text}
+}
 
 fn looks_utf16(data: &[u8]) -> bool {
     let sample = &data[..data.len().min(512)];
@@ -295,12 +321,7 @@ fn read_stream<R: Read>(mut pipe: R, state: Arc<RepairState>, stderr: bool) {
             Ok(0) => break,
             Ok(n) => {
                 let mut j = state.job.lock().unwrap();
-                if stderr {
-                    j.stderr.extend_from_slice(&buffer[..n])
-                } else {
-                    j.stdout.extend_from_slice(&buffer[..n])
-                }
-                j.revision += 1
+                capture(&mut j, stderr, &buffer[..n]);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => {
@@ -314,12 +335,15 @@ fn read_stream<R: Read>(mut pipe: R, state: Arc<RepairState>, stderr: bool) {
 }
 #[tauri::command]
 pub fn repair_start(
+    window: tauri::WebviewWindow,
     gate: State<'_, Arc<crate::operation_gate::OperationGate>>,
     state: State<'_, Arc<RepairState>>,
     id: String,
     input: String,
     confirmed: bool,
 ) -> Result<(), String> {
+    if window.label() != "main" {return Err("Repair commands are only available in the main app.".into());}
+    if input.len()>32768{return Err("Repair input too long".into());}
     let (exe, args, change) = spec(&id, &input)?;
     if change && !confirmed {
         return Err("This operation requires confirmation".into());
@@ -356,6 +380,20 @@ pub fn repair_start(
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         let result = (|| -> Result<Option<i32>, String> {
+            if !crate::elevation::is_elevated().map_err(|e|e.to_string())? {
+                let (nonce, mut pipe)=crate::repair_helper::create()?;
+                crate::repair_helper::runas(&nonce,&id,&input)?;
+                crate::repair_helper::connect_server(&pipe)?;
+                loop {
+                    let (kind,bytes)=crate::repair_helper::receive(&mut pipe)?;
+                    match kind {
+                        0|1=>{let mut job=s.job.lock().map_err(|_|"Repair unavailable")?;capture(&mut job,kind==1,&bytes);},
+                        2=>return if bytes.len()==4 {Ok(Some(i32::from_le_bytes(bytes.try_into().unwrap())))} else {Err("Invalid exit status".into())},
+                        3=>return Err(String::from_utf8_lossy(&bytes).into_owned()),
+                        _=>return Err("Invalid repair message".into()),
+                    }
+                }
+            }
             // The trusted helper uses CREATE_NO_WINDOW. No cmd.exe or separate console is created.
             let mut c = windows::command(exe)?;
             // Do not allow the utility to force dismount or silently schedule a reboot.
@@ -396,6 +434,38 @@ pub fn repair_start(
     });
     Ok(())
 }
+pub fn run_elevated_repair(args: &[std::ffi::OsString]) -> Result<(), String> {
+    if args.len()!=4 {return Err("Invalid repair helper arguments".into());}
+    let nonce=args[1].to_str().ok_or("Invalid repair channel")?;
+    let id=args[2].to_str().ok_or("Invalid repair ID")?;
+    let input=args[3].to_str().ok_or("Invalid repair input")?;
+    if input.len()>32768{return Err("Repair input is too long".into());}
+    let channel=Arc::new(Mutex::new(crate::repair_helper::client(nonce)?));
+    let result=(||->Result<i32,String>{
+        let (exe,arguments,_)=spec(id,input)?;
+        let mut cmd=windows::command(exe)?;
+        cmd.args(arguments).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .stdin(if id=="disk_repair"{Stdio::piped()}else{Stdio::null()});
+        let mut child=cmd.spawn().map_err(|e|e.to_string())?;
+        if let Some(mut stdin)=child.stdin.take(){let _=stdin.write_all(b"N\r\nN\r\n");}
+        fn forward<R:Read>(mut source:R, pipe:Arc<Mutex<fs::File>>,kind:u8){
+            let mut buf=[0u8;8192];loop{match source.read(&mut buf){
+                Ok(0)=>break,Ok(n)=>{if let Ok(mut p)=pipe.lock(){let _=crate::repair_helper::send(&mut p,kind,&buf[..n]);}},
+                Err(e) if e.kind()==std::io::ErrorKind::Interrupted=>continue,Err(_)=>break
+            }}
+        }
+        let stdout=child.stdout.take().ok_or("stdout unavailable")?;
+        let stderr=child.stderr.take().ok_or("stderr unavailable")?;
+        let a=channel.clone();let b=channel.clone();
+        let one=thread::spawn(move||forward(stdout,a,0));let two=thread::spawn(move||forward(stderr,b,1));
+        let status=child.wait().map_err(|e|e.to_string());
+        let _=one.join();let _=two.join();
+        Ok(status?.code().unwrap_or(-1))
+    })();
+    let mut pipe=channel.lock().map_err(|_|"Repair channel unavailable")?;
+    match result{Ok(code)=>{let _=crate::repair_helper::send(&mut pipe,2,&code.to_le_bytes());},Err(e)=>{let _=crate::repair_helper::send(&mut pipe,3,&e.as_bytes()[..e.len().min(8192)]);}}
+    Ok(())
+}
 #[tauri::command]
 pub async fn repair_status(
     state: State<'_, Arc<RepairState>>,
@@ -409,8 +479,8 @@ pub async fn repair_status(
             running: j.running,
             id: j.id.clone(),
             command: j.command.clone(),
-            stdout: changed.then(|| decode_live(&j.stdout)),
-            stderr: changed.then(|| decode_live(&j.stderr)),
+            stdout: changed.then(|| captured_text(&j.stdout,j.stdout_truncated,true)),
+            stderr: changed.then(|| captured_text(&j.stderr,j.stderr_truncated,true)),
             exit: j.exit,
             error: j.error.clone(),
             revision: j.revision,
@@ -450,7 +520,7 @@ pub async fn export_sfc_results(
             {
                 return Err("Run Extract SFC report successfully first".into());
             }
-            decode(&j.stdout)
+            captured_text(&j.stdout,j.stdout_truncated,false)
         };
         let folder = windows::profile()?.join("Desktop");
         let folder = normal_path(&folder.to_string_lossy())?;
@@ -504,6 +574,12 @@ pub fn open_tool(id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capture_is_bounded_and_keeps_recent_output() {
+        let mut data=vec![b'x';CAPTURE_LIMIT];let mut truncated=false;
+        append_bounded(&mut data,&mut truncated,b"new output");
+        assert!(truncated && data.len()<=CAPTURE_LIMIT && data.ends_with(b"new output"));
+    }
     #[test]
     fn live_utf16_output_remains_readable() {
         let raw: Vec<u8> = std::iter::once(0xfeffu16)

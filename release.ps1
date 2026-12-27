@@ -76,7 +76,27 @@ try {
         !(Test-Path -LiteralPath 'scripts/stage-release.test.mjs' -PathType Leaf)) {
         throw 'The release pipeline is incomplete. Extract the whole hotfix into the repository root, including .github/workflows/windows.yml, and commit it before releasing.'
     }
-    Invoke-Checked 'node' @('--test', 'scripts/stage-release.test.mjs')
+    Invoke-Checked 'node' @('--test', 'scripts/stage-release.test.mjs', 'scripts/release-signature.test.mjs', 'scripts/repair-terminal.test.mjs', 'scripts/monitor-policy.test.mjs', 'scripts/signpath-integration.test.mjs')
+    $signing = Read-Checked 'node' @('scripts/release-signature.mjs','--status')
+    $signed = $signing.Trim() -eq 'signed'
+    $signPathEnabled = Test-Path -LiteralPath 'security/signpath-config.json' -PathType Leaf
+    $signPathWorkflow = Test-Path -LiteralPath '.github/workflows/signpath-windows.yml' -PathType Leaf
+    if ($signPathEnabled -ne $signPathWorkflow) {throw 'Incomplete SignPath setup. Run setup-signpath.ps1 before publishing.'}
+    if ($signPathEnabled -and !$signed) {throw 'SignPath mode requires the existing pinned local update-signing key.'}
+    if ($signPathEnabled) {
+        $c=Get-Content -LiteralPath 'security/signpath-config.json' -Raw | ConvertFrom-Json
+        if ($c.actionCommit -notmatch '^[0-9a-f]{40}$' -or !$c.publisher -or !$c.projectSlug -or !$c.policySlug -or [guid]$c.organizationId -eq [guid]::Empty) {throw 'Invalid SignPath config. No tag created.'}
+        $template=Get-Content -LiteralPath '.github/signpath-windows.template.yml' -Raw
+        $active=Get-Content -LiteralPath '.github/workflows/signpath-windows.yml' -Raw
+        if ($active.Replace("`r`n","`n").Trim() -cne $template.Replace('__SIGNPATH_ACTION_SHA__',$c.actionCommit).Replace("`r`n","`n").Trim()) {throw 'SignPath workflow differs from the reviewed template/action pin. Review and rerun setup-signpath.ps1.'}
+    }
+    $workflowName = if ($signPathEnabled) {'signpath-windows.yml'} else {'windows.yml'}
+    if ($signed) {
+        if (!$Wait -and !$DryRun) {throw 'Signed releases require -Wait (update.ps1 already uses it).'}
+        $keyPath = if ($env:FIXABLE_SIGNING_KEY_FILE) {$env:FIXABLE_SIGNING_KEY_FILE} else {Join-Path $env:USERPROFILE '.fixable-signing\fixable-release-private.pem'}
+        if (!(Test-Path -LiteralPath $keyPath -PathType Leaf)) {throw 'Pinned publisher key requires your local private key. No release was created.'}
+        Invoke-Checked 'node' @('scripts/release-signature.mjs','--check-key',$keyPath)
+    }
     Invoke-Checked 'gh' @('auth', 'status', '--hostname', 'github.com')
     $visibility = Read-Checked 'gh' @('repo','view',$Repo,'--json','visibility','--jq','.visibility')
     if ($visibility.Trim() -ne 'PUBLIC') {throw 'Fixable needs a public repository for its unauthenticated update checks.'}
@@ -128,6 +148,13 @@ try {
 
     # Check before committing; the workflow performs the full tests and build.
     Invoke-Checked 'npm.cmd' @('run', 'check')
+    if ($signed -and !$signPathEnabled) {
+        # Build/sign from the developer's trusted local source, never CI-supplied bytes.
+        # Private key is not uploaded or exposed in a workflow secret.
+        & .\build-installer.ps1
+        Invoke-Checked 'node' @('scripts/stage-release.mjs')
+        Invoke-Checked 'node' @('scripts/release-signature.mjs','--sign-local','release-dist/release-upload',$keyPath)
+    }
 
     if ($next -ne $old) {
         Invoke-Checked 'git' (@('add', '--') + $VersionFiles)
@@ -142,7 +169,8 @@ try {
     Invoke-Checked 'git' @('push', '--atomic', 'origin', 'HEAD:refs/heads/main', "refs/tags/$tag")
     $pushed = $true
 
-    Write-Host "Queued $tag. GitHub Actions will test, build and publish the custom Inno Setup installer, checksum manifest, and Fixable-$tag.zip." -ForegroundColor Green
+    if ($signPathEnabled) {Write-Host "Queued $tag. Review and approve each SignPath request; this PC then verifies the signed files and publishes the update." -ForegroundColor Green}
+    elseif ($signed) {Write-Host "Queued $tag. CI validates; this computer publishes the locally built, signed release after tests pass." -ForegroundColor Green} else {Write-Host "Queued $tag. GitHub Actions will test, build and publish the custom installer." -ForegroundColor Green}
     Write-Host "https://github.com/$Repo/actions"
 
     if (!$Wait) {
@@ -152,7 +180,7 @@ try {
 
     $runId = $null
     for ($i = 0; $i -lt 60 -and !$runId; $i++) {
-        $raw = Read-Checked 'gh' @('run', 'list', '--repo', $Repo, '--workflow', 'windows.yml', '--event', 'push', '--commit', $commit, '--limit', '10', '--json', 'databaseId,headBranch,headSha')
+        $raw = Read-Checked 'gh' @('run', 'list', '--repo', $Repo, '--workflow', $workflowName, '--event', 'push', '--commit', $commit, '--limit', '10', '--json', 'databaseId,headBranch,headSha')
         $runs = $raw | ConvertFrom-Json
         $run = $runs | Where-Object { $_.headBranch -eq $tag -and $_.headSha -eq $commit } | Select-Object -First 1
         if ($run) { $runId = $run.databaseId } else { Start-Sleep -Seconds 3 }
@@ -160,9 +188,13 @@ try {
     if (!$runId) { throw "Tag pushed, but the workflow was not found. Check https://github.com/$Repo/actions; do not push another tag to retry." }
 
     Invoke-Checked 'gh' @('run', 'watch', "$runId", '--repo', $Repo, '--exit-status')
+    if ($signPathEnabled) { & .\scripts\finish-signpath-release.ps1 -Tag $tag -RunId $runId -KeyPath $keyPath }
+    elseif ($signed) { & .\scripts\publish-signed-release.ps1 -Tag $tag -Repo $Repo }
     $release = Read-Checked 'gh' @('api',"repos/$Repo/releases/tags/$tag") | ConvertFrom-Json
     if ($release.draft -or $release.prerelease -or !$release.immutable) { throw 'Release is not public, stable and immutable. Enable immutability and publish a new version.' }
-    foreach ($asset in @("Fixable-$tag.zip", "Fixable-Setup-$tag.exe", "Fixable-Setup.exe", "latest.json", "Release-note.md")) {
+    $expectedAssets = @("Fixable-$tag.zip", "Fixable-Setup-$tag.exe", "Fixable-Setup.exe", "latest.json", "Release-note.md")
+    if ($signing.Trim() -eq 'signed') { $expectedAssets += 'latest.json.sig' }
+    foreach ($asset in $expectedAssets) {
         if (@($release.assets | Where-Object { $_.name -ceq $asset -and $_.size -gt 0 -and $_.state -eq 'uploaded' -and $_.digest -match '^sha256:[0-9a-fA-F]{64}$' }).Count -ne 1) { throw "Release is missing a verified asset: $asset." }
     }
     $publicInstaller = $release.assets | Where-Object { $_.name -ceq 'Fixable-Setup.exe' }

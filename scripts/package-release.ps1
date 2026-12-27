@@ -35,7 +35,7 @@ try {
         $candidateNotes=Join-Path $stage.FullName $noteName
         Copy-Item -LiteralPath $sourceNotes.FullName -Destination $candidateNotes
         $instructions=Join-Path $stage.FullName 'INSTALL.txt'
-        [IO.File]::WriteAllText($instructions,"Fixable v$Version`r`nExtract the ZIP, close Fixable, then run $publicName.`r`nRead Release note.md to see what changed.`r`nIf migrating from a Tauri NSIS installer, uninstall the old version first.`r`nWindows may show an Unknown Publisher/UAC prompt; verify the download source.`r`n",[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($instructions,"Fixable v$Version`r`nExtract the ZIP, close Fixable, then run $publicName.`r`nRead Release note.md to see what changed.`r`nIf migrating from a Tauri NSIS installer, uninstall the old version first.`r`nVerify the download source and digital signature when available. Windows may still ask for UAC approval.`r`n",[Text.UTF8Encoding]::new($false))
         $candidateZip=Join-Path $stage.FullName "Fixable-v$Version.zip"
         Compress-Archive -LiteralPath @($exe.FullName,$instructions,$candidateNotes) -DestinationPath $candidateZip -CompressionLevel Optimal
         Add-Type -AssemblyName System.IO.Compression.FileSystem

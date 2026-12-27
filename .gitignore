@@ -16,3 +16,6 @@ release-dist/
 *.key
 /src-tauri/Cargo.lock
 /target/
+*private*.pem
+*.pfx
+*.p12

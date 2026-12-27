@@ -5,6 +5,7 @@ fn main() {
     // fingerprints before doing any TypeScript/Vite work, so unchanged runs stay fast.
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=manifest.xml");
+    println!("cargo:rerun-if-changed=../security/update-public-key.txt");
     assert!(
         env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_some(),
         "Fixable requires embedded frontend assets. Build with default features."

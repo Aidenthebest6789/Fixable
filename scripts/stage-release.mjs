@@ -2,8 +2,10 @@
 // No network, GitHub credentials, version bumps, or publication happen here.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readdirSync, copyFileSync,
-  mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync, lstatSync, readFileSync, readdirSync, copyFileSync,
+  mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,7 +26,7 @@ function readOrdinaryFile(path, max) {
 function verifyExistingStage(path) {
   if (!lstatSync(path).isDirectory()) throw new Error(`Not a normal generated directory: ${path}`);
   for (const entry of readdirSync(path, { withFileTypes: true })) {
-    const generated = /^(?:Fixable-Setup(?:-v\d+\.\d+\.\d+)?\.exe|Fixable-v\d+\.\d+\.\d+\.zip|latest\.json|Release-note\.md)$/.test(entry.name);
+    const generated = /^(?:Fixable-Setup(?:-v\d+\.\d+\.\d+)?\.exe|Fixable-v\d+\.\d+\.\d+\.zip|latest\.json(?:\.sig)?|Release-note\.md)$/.test(entry.name);
     if (!entry.isFile() || !generated) throw new Error(`Refusing to replace staging directory containing an unrelated file: ${entry.name}`);
   }
 }
@@ -44,8 +46,8 @@ export function stageRelease({ version, inputDirectory, outputDirectory, notesPa
     (manifest.name === legacyName && manifest.url === legacyUrl) ||
     (manifest.name === publicName && manifest.url === publicUrl);
   if (manifest.schema !== 1 || manifest.installer_kind !== "inno-v1" ||
-      manifest.version !== version || !validNameAndUrl ||
-      manifest.size !== installer.length || manifest.sha256 !== hash) {
+    manifest.version !== version || !validNameAndUrl ||
+    manifest.size !== installer.length || manifest.sha256 !== hash) {
     throw new Error("Installer/manifest mismatch; not staging or publishing unverified files.");
   }
   const zip = readOrdinaryFile(join(inputDirectory, zipName), 256 * 1024 * 1024);
@@ -72,8 +74,8 @@ export function stageRelease({ version, inputDirectory, outputDirectory, notesPa
     };
     writeFileSync(join(stage, manifestName), JSON.stringify(verifiedManifest, null, 2) + "\n", { flag: "wx" });
     if (sha256(readFileSync(join(stage, legacyName))) !== hash ||
-        sha256(readFileSync(join(stage, publicName))) !== hash ||
-        readdirSync(stage).length !== names.length) {
+      sha256(readFileSync(join(stage, publicName))) !== hash ||
+      readdirSync(stage).length !== names.length) {
       throw new Error("Staged release assets do not match the installer.");
     }
     if (existsSync(out)) {
@@ -87,15 +89,15 @@ export function stageRelease({ version, inputDirectory, outputDirectory, notesPa
     catch (error) {
       if (previous) {
         renameSync(previous, out);
-        rmSync(dirname(previous), {recursive: true, force: true});
+        rmSync(dirname(previous), { recursive: true, force: true });
         previous = null;
       }
       throw error;
     }
-    if (previous) rmSync(dirname(previous), {recursive: true, force: true});
+    if (previous) rmSync(dirname(previous), { recursive: true, force: true });
     return names.map(name => join(out, name));
   } finally {
-    if (existsSync(stage)) rmSync(stage, {recursive: true, force: true});
+    if (existsSync(stage)) rmSync(stage, { recursive: true, force: true });
   }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -107,8 +109,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       throw new Error("The GitHub tag does not match the project's current version.");
     }
     const files = stageRelease({
-      version, inputDirectory: join(root, "release-dist"),
-      outputDirectory: join(root, "release-dist", "release-upload"),
+      version, inputDirectory: process.argv[2] ? resolve(process.argv[2]) : join(root, "release-dist"),
+      outputDirectory: process.argv[3] ? resolve(process.argv[3]) : join(root, "release-dist", "release-upload"),
       notesPath: join(root, "Release note.md"),
     });
     console.log(`Verified ${files.length} assets for Fixable v${version}:\n` + files.join("\n"));

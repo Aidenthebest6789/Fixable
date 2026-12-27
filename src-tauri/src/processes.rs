@@ -11,6 +11,9 @@ pub struct ProcessRow {
     path: String,
     start: u64,
     can_end: bool,
+    read_rate: f64,
+    write_rate: f64,
+    runtime: u64,
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -31,6 +34,7 @@ extern "system" {
         len: *mut u32,
     ) -> i32;
     fn TerminateProcess(handle: *mut c_void, code: u32) -> i32;
+    fn IsProcessCritical(handle: *mut c_void, critical:*mut i32)->i32;
 }
 fn session(pid: u32) -> Option<u32> {
     let mut s = 0;
@@ -87,8 +91,10 @@ pub async fn process_list() -> Result<Vec<ProcessRow>, String> {
         let mut sys = System::new();
         sys.refresh_cpu_all();
         sys.refresh_processes(ProcessesToUpdate::All, true);
+        let sampled_at=std::time::Instant::now();
         thread::sleep(Duration::from_millis(350));
         sys.refresh_processes(ProcessesToUpdate::All, true);
+        let seconds=sampled_at.elapsed().as_secs_f64().max(0.1);
         let count = sys.cpus().len().max(1) as f32;
         let mut rows: Vec<_> = sys
             .processes()
@@ -104,6 +110,9 @@ pub async fn process_list() -> Result<Vec<ProcessRow>, String> {
                     .unwrap_or_default(),
                 start: p.start_time(),
                 can_end: p.exe().is_some_and(|x| allowed(pid.as_u32(), x)),
+                read_rate:p.disk_usage().read_bytes as f64 / seconds,
+                write_rate:p.disk_usage().written_bytes as f64 / seconds,
+                runtime:p.run_time(),
             })
             .collect();
         rows.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
@@ -160,6 +169,8 @@ pub async fn end_process(
         if !allowed(pid, Path::new(&path)) {
             return Err("Protected process".into());
         }
+        let mut critical=0;
+        if unsafe{IsProcessCritical(h.0,&mut critical)}==0||critical!=0{return Err("Windows criticality could not be verified; process protected.".into());}
         if unsafe { TerminateProcess(h.0, 1) } == 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }

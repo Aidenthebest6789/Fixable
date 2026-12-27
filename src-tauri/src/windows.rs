@@ -20,7 +20,14 @@ pub fn system_dir() -> Result<PathBuf, String> {
 pub fn command(exe: &str) -> Result<Command, String> {
     let dir = system_dir()?;
     let mut c = Command::new(dir.join(exe));
-    c.current_dir(dir);
+    let root = dir.parent().ok_or("Windows directory not found")?;
+    // Do not let a caller's PATH or compatibility settings redirect privileged tools.
+    c.current_dir(&dir)
+        .env("PATH", std::env::join_paths([dir.as_path(), root]).map_err(|e| e.to_string())?)
+        .env("SystemRoot", root)
+        .env("WINDIR", root)
+        .env("ComSpec", dir.join("cmd.exe"))
+        .env_remove("__COMPAT_LAYER");
     c.creation_flags(0x08000000);
     Ok(c)
 }
@@ -43,25 +50,26 @@ pub fn shell_open(target: &str) -> Result<(), String> {
         .ok_or("Windows directory not found")?
         .to_path_buf();
     Command::new(windows.join("explorer.exe"))
+        .current_dir(&windows)
         .arg(target)
         .creation_flags(0x08000000)
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
-pub fn profile() -> Result<PathBuf, String> {
-    std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .ok_or("User profile unavailable".into())
+#[link(name="shell32")]
+extern "system" {fn SHGetFolderPathW(hwnd:*mut std::ffi::c_void,csidl:i32,token:*mut std::ffi::c_void,flags:u32,path:*mut u16)->i32;}
+fn folder(id:i32)->Result<PathBuf,String>{
+    let mut buffer=[0u16;260];
+    let result=unsafe{SHGetFolderPathW(std::ptr::null_mut(),id,std::ptr::null_mut(),0,buffer.as_mut_ptr())};
+    if result<0{return Err("Windows known folder unavailable".into());}
+    let len=buffer.iter().position(|&x|x==0).unwrap_or(buffer.len());
+    let p=PathBuf::from(String::from_utf16_lossy(&buffer[..len]));
+    if !p.is_absolute()||!p.is_dir(){return Err("Windows known folder unavailable".into());}
+    Ok(p)
 }
-pub fn local() -> Result<PathBuf, String> {
-    let p = profile()?.join("AppData").join("Local");
-    if p.is_dir() {
-        Ok(p)
-    } else {
-        Err("Local AppData unavailable".into())
-    }
-}
+pub fn profile()->Result<PathBuf,String>{folder(0x28)}
+pub fn local()->Result<PathBuf,String>{folder(0x1c)}
 pub fn output_error(o: &Output) -> Result<(), String> {
     if o.status.success() {
         Ok(())

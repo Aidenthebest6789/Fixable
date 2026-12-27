@@ -918,3 +918,458 @@ nav .update-dot {
     border-color: #f26b3a;
     background: #2b3b4e
 }
+
+/* Compact performance dashboard — orange/navy Fixable theme. */
+[hidden] {
+    display: none !important
+}
+
+.dash-stack {
+    gap: 15px
+}
+
+.compact-hero {
+    min-height: 0 !important;
+    padding: 18px 22px !important
+}
+
+.compact-hero img {
+    max-width: 92px !important;
+    max-height: 92px !important;
+    object-fit: contain
+}
+
+.system-actions {
+    margin-top: 12px;
+    flex-wrap: wrap;
+    gap: 10px
+}
+
+.system-actions button {
+    font-size: 12px
+}
+
+.advanced-panel {
+    padding: 16px 20px
+}
+
+.hardware-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px
+}
+
+.hardware-grid>div {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line, #dfe5ec)
+}
+
+.hardware-grid>div strong {
+    font-size: 13px;
+    font-weight: 600
+}
+
+.hardware-grid .firmware-note {
+    grid-column: 1/-1;
+    color: #c06d2e;
+    font-size: 12px
+}
+
+.performance-card {
+    padding: 18px 20px !important
+}
+
+.gauges {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    padding: 8px 0
+}
+
+.gauge-unit {
+    min-width: 0;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px
+}
+
+.gauge-unit>strong {
+    font-size: 13px
+}
+
+.gauge-unit>small {
+    font-size: 11px;
+    line-height: 1.25;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap
+}
+
+.gauge-ring {
+    width: clamp(65px, 8.8vw, 112px);
+    aspect-ratio: 1;
+    position: relative;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: conic-gradient(var(--gauge-color) var(--amount), rgba(130, 145, 167, .14) 0);
+    padding: 7px;
+    box-sizing: border-box
+}
+
+.gauge-ring.gauge-unavailable {
+    background: rgba(130, 145, 167, .14)
+}
+
+.gauge-core {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    background: var(--card, #fff);
+    box-shadow: inset 0 0 0 1px rgba(130, 145, 167, .1)
+}
+
+.gauge-core strong {
+    font-size: clamp(16px, 2.25vw, 27px);
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2
+}
+
+.gauge-core small {
+    font-size: 10px;
+    line-height: 1.1;
+    color: var(--muted, #748093)
+}
+
+[data-theme=dark] .gauge-core {
+    background: #192335
+}
+
+.performance-meta,
+.network-detail {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--muted, #68768a);
+    padding-top: 10px;
+    border-top: 1px solid var(--line, #dbe2ea)
+}
+
+.drive-capacity {
+    display: grid;
+    gap: 5px;
+    margin-bottom: 10px
+}
+
+.drive-capacity:last-child {
+    margin-bottom: 0
+}
+
+.drive-capacity .bar {
+    height: 7px
+}
+
+.history-tabs,
+.section-tabs {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+    padding: 4px;
+    background: rgba(130, 145, 167, .10);
+    border-radius: 11px;
+    width: fit-content
+}
+
+.history-tabs button,
+.section-tabs button {
+    background: transparent;
+    border: 1px solid transparent;
+    font-size: 12px;
+    border-radius: 8px;
+    padding: 7px 13px
+}
+
+.history-tabs button.active,
+.section-tabs button.active {
+    background: var(--card, #fff);
+    box-shadow: 0 1px 5px #00000013;
+    border-color: var(--line, #dce2ea);
+    color: var(--accent, #f36b37);
+    font-weight: 650
+}
+
+[data-theme=dark] .history-tabs button.active,
+[data-theme=dark] .section-tabs button.active {
+    background: #273348
+}
+
+.section-tabs {
+    margin-bottom: 14px
+}
+
+.chart-wrap {
+    position: relative;
+    min-height: 170px
+}
+
+.chart-wrap canvas {
+    width: 100%;
+    height: 178px;
+    display: block
+}
+
+.chart-tooltip {
+    position: absolute;
+    pointer-events: none;
+    top: 8px;
+    background: #25354c;
+    color: white;
+    border-radius: 8px;
+    padding: 6px;
+    z-index: 1;
+    font-size: 11px;
+    white-space: nowrap
+}
+
+.health-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px
+}
+
+.health-grid>div {
+    min-width: 0
+}
+
+.health-grid h3 {
+    margin-bottom: 8px
+}
+
+.drive-health {
+    display: grid;
+    gap: 3px;
+    margin-bottom: 7px
+}
+
+.drive-health small {
+    font-size: 11px
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap
+}
+
+.header-actions button {
+    font-size: 12px
+}
+
+.notification-panel {
+    position: fixed;
+    right: 20px;
+    top: 80px;
+    width: min(400px, calc(100vw - 40px));
+    max-height: 70vh;
+    overflow: auto;
+    box-shadow: 0 16px 50px #0003;
+    z-index: 20
+}
+
+.notice-entry {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line, #dce2ea)
+}
+
+.notice-entry p {
+    margin: 5px 0;
+    font-size: 13px
+}
+
+.notice-entry button {
+    margin-left: 12px
+}
+
+.offline-text {
+    color: #d25540;
+    font-weight: 650
+}
+
+.overlay-mode body {
+    margin: 0;
+    min-width: 0;
+    min-height: 0;
+    background: #172437;
+    color: #eef3f9
+}
+
+.mini-overlay {
+    padding: 12px;
+    background: #172437;
+    min-height: 100vh;
+    box-sizing: border-box
+}
+
+.mini-overlay .spread {
+    font-size: 12px
+}
+
+.mini-overlay button {
+    padding: 3px 9px;
+    background: #26364a;
+    color: white;
+    border: 0
+}
+
+.overlay-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 7px;
+    margin-top: 8px
+}
+
+.overlay-metrics span {
+    display: flex;
+    flex-direction: column;
+    padding: 5px;
+    border-radius: 7px;
+    background: #26364a;
+    gap: 2px
+}
+
+.overlay-metrics span:last-child {
+    grid-column: 1/-1
+}
+
+.overlay-metrics small {
+    font-size: 10px;
+    color: #b5c3d5
+}
+
+.overlay-metrics strong {
+    font-size: 15px;
+    color: #ff9a6c
+}
+
+.overlay-metrics span:last-child strong {
+    font-size: 12px
+}
+
+.overlay-mode #toast {
+    display: none
+}
+
+@media(max-width:950px) {
+    .gauge-ring {
+        width: 80px
+    }
+
+    .gauge-core strong {
+        font-size: 19px
+    }
+
+    .gauges {
+        gap: 5px
+    }
+
+    .performance-meta {
+        justify-content: flex-start
+    }
+
+    .health-grid {
+        gap: 12px
+    }
+}
+
+.gauge-core {
+    background: var(--panel)
+}
+
+.process-details {
+    border: 1px solid var(--border);
+    padding: 13px;
+    border-radius: 12px;
+    background: var(--bg)
+}
+
+.temp-details {
+    border-top: 1px solid var(--line);
+    padding-top: 8px;
+    font-size: 12px
+}
+
+.temp-details summary,
+#admin-health summary {
+    cursor: pointer;
+    font-weight: 650;
+    color: var(--accent, #f36a37)
+}
+
+.sensor-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--line)
+}
+
+.sensor-row span {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere
+}
+
+.sensor-row small {
+    font-size: 11px
+}
+
+.sensor-row>strong {
+    white-space: nowrap
+}
+
+.health-warning {
+    color: #d25540;
+    font-size: 12px;
+    font-weight: 700
+}
+
+.health-source {
+    font-size: 12px;
+    color: var(--text)
+}
+
+.drive-health {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere
+}
+
+.drive-health:last-child {
+    border-bottom: 0
+}
+
+#admin-health {
+    margin-top: 8px
+}
+
+#drive-check {
+    font-size: 12px
+}

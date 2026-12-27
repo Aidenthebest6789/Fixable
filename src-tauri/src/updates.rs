@@ -20,7 +20,7 @@ use std::{
 };
 use tauri::{AppHandle, State};
 use winreg::{
-    enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_64KEY},
+    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY},
     RegKey,
 };
 
@@ -183,21 +183,26 @@ pub fn get_update_info() -> UpdateInfo {
 }
 const AUTO_INSTALL_VALUE: &str = "AutoInstallUpdates";
 fn auto_install_enabled() -> bool {
-    RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags("SOFTWARE\\Fixable\\Installation", KEY_READ | KEY_WOW64_64KEY)
-        .and_then(|key| key.get_value::<u32, _>(AUTO_INSTALL_VALUE))
-        .map(|value| value == 1)
-        .unwrap_or(false)
+    // Per-user preference cannot authorize elevation.
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"SOFTWARE\Fixable")
+        .and_then(|key| key.get_value::<u32,_>(AUTO_INSTALL_VALUE))
+        .map(|value|value==1).unwrap_or(false)
 }
 #[tauri::command]
-pub fn set_auto_install(enabled: bool) -> Result<bool, String> {
+pub fn set_auto_install(enabled: bool) -> Result<bool,String> {
     installation_dir()?;
-    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags("SOFTWARE\\Fixable\\Installation", KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY)
-        .map_err(|e| format!("Cannot save update preference: {e}"))?;
-    key.set_value(AUTO_INSTALL_VALUE, &(if enabled { 1u32 } else { 0u32 }))
-        .map_err(|e| format!("Cannot save update preference: {e}"))?;
+    let (key,_)=RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"SOFTWARE\Fixable")
+        .map_err(|e|format!("Cannot save update preference: {e}"))?;
+    key.set_value(AUTO_INSTALL_VALUE,&(if enabled{1u32}else{0u32}))
+        .map_err(|e|e.to_string())?;
     Ok(enabled)
+}
+fn staging_dir() -> Result<PathBuf,String> {
+    let dir=crate::windows::local()?.join("Fixable-Updates");
+    for a in dir.parent().ok_or("Invalid update directory")?.ancestors(){plain_dir(a)?;}
+    fs::create_dir(&dir).or_else(|e|if e.kind()==std::io::ErrorKind::AlreadyExists{Ok(())}else{Err(e)}).map_err(|e|e.to_string())?;
+    plain_dir(&dir)?;
+    Ok(dir)
 }
 #[tauri::command]
 pub async fn check_update(state: State<'_, Arc<UpdateState>>) -> Result<Update, String> {
@@ -376,13 +381,19 @@ struct PreparedUpdate {
     release: Update,
     file: StagedInstaller,
 }
-fn download_verified(s: &UpdateState, candidate: &Update, dir: &Path) -> Result<PreparedUpdate, String> {
+fn download_verified(s: &UpdateState, candidate: &Update, dir: &Path, source: Option<&Path>) -> Result<PreparedUpdate, String> {
     let fresh = fetch_latest()?;
     same_candidate(candidate, &fresh)?;
     let p = &fresh.package.as_ref().ok_or("Missing release package")?;
     let mut manifest = Vec::with_capacity(p.manifest.size as usize);
     stream_asset(&p.manifest, &mut manifest, |_| {})?;
     verify_manifest(&fresh, &manifest)?;
+    let signature = if let Some(asset) = &p.signature {
+        let mut bytes = Vec::new();
+        stream_asset(asset, &mut bytes, |_| {})?;
+        Some(bytes)
+    } else {None};
+    crate::update_signature::verify(&manifest, signature.as_deref())?;
     cache_cleanup(dir);
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -397,17 +408,23 @@ fn download_verified(s: &UpdateState, candidate: &Update, dir: &Path) -> Result<
         .write(true)
         .share_mode(0)
         .open(&path)
-        .map_err(|e| format!("Cannot stage installer in Program Files: {e}"))?;
+        .map_err(|e| format!("Cannot stage installer: {e}"))?;
     let staged = StagedInstaller {
         path: path.clone(),
         keep: false,
     };
     let size = p.installer.size;
     progress(s, "downloading", &fresh.latest, 0, size);
-    let downloaded = stream_asset(&p.installer, &mut file, |n| {
-        progress(s, "downloading", &fresh.latest, n, size)
-    })
-    .and_then(|_| file.sync_all().map_err(|e| e.to_string()));
+    // Never execute a user-writable file elevated. Copy verified bytes into
+    // protected Program Files, or use the official download if unavailable.
+    let downloaded = if let Some(mut input) = source.and_then(|path| verified_source(path,&p.installer).ok()) {
+        use std::io::{Seek,SeekFrom};
+        input.seek(SeekFrom::Start(0)).map_err(|e|e.to_string())
+            .and_then(|_| std::io::copy(&mut input.take(size),&mut file).map_err(|e|e.to_string()))
+            .and_then(|n| if n==size {Ok(())}else{Err("Staged copy incomplete".into())})
+    }else{
+        stream_asset(&p.installer,&mut file,|n|progress(s,"downloading",&fresh.latest,n,size))
+    }.and_then(|_|file.sync_all().map_err(|e|e.to_string()));
     drop(file);
     downloaded?;
     progress(s, "verifying", &fresh.latest, size, size);
@@ -438,6 +455,29 @@ fn lock_verified_installer(path: &Path, asset: &Asset) -> Result<fs::File, Strin
     Ok(locked)
 }
 
+fn verified_source(path:&Path,asset:&Asset)->Result<fs::File,String>{
+    let name=path.file_name().and_then(|n|n.to_str()).ok_or("Invalid staged name")?;
+    let nonce=name.strip_prefix(".fixable-update-").and_then(|n|n.strip_suffix(".exe")).ok_or("Invalid staged name")?;
+    if nonce.is_empty() || !nonce.bytes().all(|b|b.is_ascii_digit()||b==b'-') || !path.is_absolute()
+        || path.to_string_lossy().starts_with(r"\\") || path.components().any(|c|matches!(c,std::path::Component::ParentDir))
+        || path.parent().and_then(|p|p.file_name()).and_then(|v|v.to_str())!=Some("Fixable-Updates") {
+        return Err("Unrecognized update cache path".into());
+    }
+    for a in path.parent().ok_or("Invalid cache path")?.ancestors(){plain_dir(a)?;}
+    lock_verified_installer(path,asset)
+}
+pub fn run_elevated_update(args:&[std::ffi::OsString])->Result<(),String>{
+    if args.len()!=3 {return Err("Invalid update helper arguments".into());}
+    let version=args[1].to_str().ok_or("Invalid update version")?;
+    let source=PathBuf::from(args[2].as_os_str());
+    let dir=installation_dir()?;
+    let fresh=fetch_latest()?;
+    if !fresh.available || fresh.latest!=version {return Err("The release changed; reopen Fixable and check again.".into());}
+    let s=UpdateState::default();
+    let mut prepared=download_verified(&s,&fresh,&dir,Some(&source))?;
+    launch_prepared(&s,&mut prepared,&dir,false)
+}
+
 fn launch_prepared(s: &UpdateState, prepared: &mut PreparedUpdate, dir: &Path, automatic: bool) -> Result<(), String> {
     if automatic && !auto_install_enabled() {
         return Err("Automatic installation is disabled. Choose Restart to update manually.".into());
@@ -447,7 +487,7 @@ fn launch_prepared(s: &UpdateState, prepared: &mut PreparedUpdate, dir: &Path, a
     let installer = &fresh.package.as_ref().ok_or("Missing release package")?.installer;
     let path = &prepared.file.path;
     if path.parent() != Some(dir) {
-        return Err("Prepared installer is outside the protected installation directory.".into());
+        return Err("Prepared installer is outside the expected staging directory.".into());
     }
     progress(s, "verifying", &fresh.latest, installer.size, installer.size);
     let locked = lock_verified_installer(path, installer)?;
@@ -455,6 +495,14 @@ fn launch_prepared(s: &UpdateState, prepared: &mut PreparedUpdate, dir: &Path, a
         return Err("Automatic installation was switched off. Choose Restart to update manually.".into());
     }
     progress(s, "installing", &fresh.latest, installer.size, installer.size);
+    if !crate::elevation::is_elevated().map_err(|e|e.to_string())? {
+        let args=[std::ffi::OsString::from("--fixable-update-helper"),std::ffi::OsString::from(fresh.latest.as_str()),path.as_os_str().to_owned()];
+        match crate::elevation::launch_admin(&args).map_err(|e|e.to_string())?{
+            crate::elevation::Launch::Relaunched=>{prepared.file.keep=true;return Ok(());},
+            _=>return Err("Administrator approval was cancelled. The verified download is still ready.".into())
+        }
+    }
+    if path.parent()!=Some(installation_dir()?.as_path()){return Err("Elevated install requires protected staging".into());}
     Command::new(path)
         .current_dir(dir)
         .args([
@@ -476,7 +524,8 @@ pub async fn download_update(
     state: State<'_, Arc<UpdateState>>,
     gate: State<'_, Arc<OperationGate>>,
 ) -> Result<InstallProgress, String> {
-    let dir = installation_dir()?;
+    installation_dir()?;
+    let dir = staging_dir()?;
     let _permit = gate.inner().update()?;
     let s = state.inner().clone();
     let candidate = {
@@ -502,7 +551,7 @@ pub async fn download_update(
     progress(&s, "checking", &candidate.latest, 0, size);
     let worker = s.clone();
     let release = candidate.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || download_verified(&worker, &release, &dir))
+    let result = tauri::async_runtime::spawn_blocking(move || download_verified(&worker, &release, &dir,None))
         .await.map_err(|e| e.to_string()).and_then(|r| r);
     let mut session = s.inner.lock().map_err(|_| "Update state unavailable")?;
     session.installing = false;
@@ -521,12 +570,15 @@ pub async fn download_update(
 }
 #[tauri::command]
 pub async fn install_update(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, Arc<UpdateState>>,
     gate: State<'_, Arc<OperationGate>>,
     automatic: bool,
 ) -> Result<(), String> {
-    let dir = installation_dir()?;
+    if window.label()!="main"{return Err("Install updates from the main app.".into());}
+    installation_dir()?;
+    let dir = staging_dir()?;
     if automatic && !auto_install_enabled() {
         return Err("Automatic installation is disabled.".into());
     }

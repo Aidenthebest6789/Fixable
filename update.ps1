@@ -155,8 +155,11 @@ catch {
     if ($sourcePublished) {
         Write-Host "Source was published, but the release did not finish." -ForegroundColor Yellow
         Write-Host "Check the failed GitHub Actions job and any existing tag or draft first. Do not bump the version again until the cause has been fixed." -ForegroundColor Yellow
-        Write-Host "  gh run list --workflow windows.yml --limit 5" -ForegroundColor Yellow
+        Write-Host "  gh run list --limit 5" -ForegroundColor Yellow
         Write-Host "  gh run view <run-id> --log-failed" -ForegroundColor Yellow
+        if (Test-Path -LiteralPath 'security/signpath-config.json') {
+            Write-Host 'For an already successful SignPath run, resume the same tag with scripts/finish-signpath-release.ps1 -Tag <tag> -RunId <run-id>.' -ForegroundColor Yellow
+        }
     }
 }
 finally {
