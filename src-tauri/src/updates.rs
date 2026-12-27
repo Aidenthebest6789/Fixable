@@ -20,7 +20,7 @@ use std::{
 };
 use tauri::{AppHandle, State};
 use winreg::{
-    enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY},
+    enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_64KEY},
     RegKey,
 };
 
@@ -29,12 +29,22 @@ const MAX_METADATA_BYTES: u64 = 4 * 1024 * 1024;
 pub struct UpdateState {
     inner: Mutex<UpdateSession>,
 }
+impl UpdateState {
+    pub fn discard_prepared(&self) {
+        if let Ok(mut session) = self.inner.lock() {
+            if !session.installing {
+                session.prepared = None;
+            }
+        }
+    }
+}
 #[derive(Default)]
 struct UpdateSession {
     last: Option<Instant>,
     checking: bool,
     candidate: Option<(Update, Instant)>,
     installing: bool,
+    prepared: Option<PreparedUpdate>,
     progress: Option<InstallProgress>,
 }
 
@@ -87,6 +97,8 @@ pub struct UpdateInfo {
     current: String,
     can_install: bool,
     reason: Option<String>,
+    auto_install: bool,
+    development: bool,
 }
 #[derive(Clone, Serialize)]
 pub struct InstallProgress {
@@ -164,8 +176,28 @@ pub fn get_update_info() -> UpdateInfo {
     UpdateInfo {
         current: env!("CARGO_PKG_VERSION").into(),
         can_install: reason.is_none(),
+        auto_install: reason.is_none() && auto_install_enabled(),
+        development: cfg!(debug_assertions),
         reason,
     }
+}
+const AUTO_INSTALL_VALUE: &str = "AutoInstallUpdates";
+fn auto_install_enabled() -> bool {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags("SOFTWARE\\Fixable\\Installation", KEY_READ | KEY_WOW64_64KEY)
+        .and_then(|key| key.get_value::<u32, _>(AUTO_INSTALL_VALUE))
+        .map(|value| value == 1)
+        .unwrap_or(false)
+}
+#[tauri::command]
+pub fn set_auto_install(enabled: bool) -> Result<bool, String> {
+    installation_dir()?;
+    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags("SOFTWARE\\Fixable\\Installation", KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY)
+        .map_err(|e| format!("Cannot save update preference: {e}"))?;
+    key.set_value(AUTO_INSTALL_VALUE, &(if enabled { 1u32 } else { 0u32 }))
+        .map_err(|e| format!("Cannot save update preference: {e}"))?;
+    Ok(enabled)
 }
 #[tauri::command]
 pub async fn check_update(state: State<'_, Arc<UpdateState>>) -> Result<Update, String> {
@@ -194,6 +226,12 @@ pub async fn check_update(state: State<'_, Arc<UpdateState>>) -> Result<Update, 
         .and_then(|r| r);
     let mut session = s.inner.lock().map_err(|_| "Update state unavailable")?;
     session.checking = false;
+    if let Ok(ref fresh) = result {
+        if session.prepared.as_ref().is_some_and(|ready| same_candidate(&ready.release, fresh).is_err()) {
+            session.prepared = None;
+            session.progress = None;
+        }
+    }
     session.candidate = result
         .as_ref()
         .ok()
@@ -334,7 +372,11 @@ fn cache_cleanup(dir: &Path) {
         }
     }
 }
-fn download_and_launch(s: &UpdateState, candidate: &Update, dir: &Path) -> Result<(), String> {
+struct PreparedUpdate {
+    release: Update,
+    file: StagedInstaller,
+}
+fn download_verified(s: &UpdateState, candidate: &Update, dir: &Path) -> Result<PreparedUpdate, String> {
     let fresh = fetch_latest()?;
     same_candidate(candidate, &fresh)?;
     let p = &fresh.package.as_ref().ok_or("Missing release package")?;
@@ -356,7 +398,7 @@ fn download_and_launch(s: &UpdateState, candidate: &Update, dir: &Path) -> Resul
         .share_mode(0)
         .open(&path)
         .map_err(|e| format!("Cannot stage installer in Program Files: {e}"))?;
-    let mut staged = StagedInstaller {
+    let staged = StagedInstaller {
         path: path.clone(),
         keep: false,
     };
@@ -369,25 +411,51 @@ fn download_and_launch(s: &UpdateState, candidate: &Update, dir: &Path) -> Resul
     drop(file);
     downloaded?;
     progress(s, "verifying", &fresh.latest, size, size);
-    // Re-read the actual staging file under a deny-write/delete sharing lock, holding
-    // the handle through process creation. Staging never uses a user-writable temp folder.
+    // Verify the bytes that were actually written to disk, not only the network stream.
+    let _verified = lock_verified_installer(&staged.path, &p.installer)?;
+    drop(_verified);
+    Ok(PreparedUpdate { release: fresh, file: staged })
+}
+
+fn lock_verified_installer(path: &Path, asset: &Asset) -> Result<fs::File, String> {
+    // Open the final path without following reparse points and hold a
+    // deny-write/delete sharing lock during validation and process creation.
     let mut locked = OpenOptions::new()
         .read(true)
         .share_mode(1)
-        .open(&path)
+        .custom_flags(0x00200000)
+        .open(path)
         .map_err(|e| e.to_string())?;
     let m = locked.metadata().map_err(|e| e.to_string())?;
-    if !m.is_file() || m.file_attributes() & 0x400 != 0 || m.len() != size {
+    if !m.is_file() || m.file_attributes() & 0x400 != 0 || m.len() != asset.size {
         return Err("Staged installer was changed.".into());
     }
     let mut hash = Sha256::new();
     std::io::copy(&mut locked, &mut hash).map_err(|e| e.to_string())?;
-    if format!("{:x}", hash.finalize()) != p.installer.sha256 {
+    if format!("{:x}", hash.finalize()) != asset.sha256 {
         return Err("Staged installer hash mismatch.".into());
     }
-    // Do not pass user-supplied paths or arguments, and do not invoke a shell.
-    progress(s, "installing", &fresh.latest, size, size);
-    Command::new(&path)
+    Ok(locked)
+}
+
+fn launch_prepared(s: &UpdateState, prepared: &mut PreparedUpdate, dir: &Path, automatic: bool) -> Result<(), String> {
+    if automatic && !auto_install_enabled() {
+        return Err("Automatic installation is disabled. Choose Restart to update manually.".into());
+    }
+    let fresh = fetch_latest()?;
+    same_candidate(&prepared.release, &fresh)?;
+    let installer = &fresh.package.as_ref().ok_or("Missing release package")?.installer;
+    let path = &prepared.file.path;
+    if path.parent() != Some(dir) {
+        return Err("Prepared installer is outside the protected installation directory.".into());
+    }
+    progress(s, "verifying", &fresh.latest, installer.size, installer.size);
+    let locked = lock_verified_installer(path, installer)?;
+    if automatic && !auto_install_enabled() {
+        return Err("Automatic installation was switched off. Choose Restart to update manually.".into());
+    }
+    progress(s, "installing", &fresh.latest, installer.size, installer.size);
+    Command::new(path)
         .current_dir(dir)
         .args([
             "/SILENT",
@@ -398,18 +466,18 @@ fn download_and_launch(s: &UpdateState, candidate: &Update, dir: &Path) -> Resul
         ])
         .spawn()
         .map_err(|e| format!("Could not start the verified installer: {e}"))?;
-    staged.keep = true;
+    prepared.file.keep = true;
     drop(locked);
     Ok(())
 }
+
 #[tauri::command]
-pub async fn install_update(
-    app: AppHandle,
+pub async fn download_update(
     state: State<'_, Arc<UpdateState>>,
     gate: State<'_, Arc<OperationGate>>,
-) -> Result<(), String> {
+) -> Result<InstallProgress, String> {
     let dir = installation_dir()?;
-    let permit = gate.inner().update()?;
+    let _permit = gate.inner().update()?;
     let s = state.inner().clone();
     let candidate = {
         let mut session = s.inner.lock().map_err(|_| "Update state unavailable")?;
@@ -418,34 +486,99 @@ pub async fn install_update(
         }
         let (candidate, checked) = session.candidate.clone().ok_or("Check for updates first")?;
         if checked.elapsed() > Duration::from_secs(300) {
-            return Err("Check for updates again before installing".into());
+            return Err("Check for updates again before downloading".into());
         }
+        if session.prepared.as_ref().is_some_and(|p| same_candidate(&p.release, &candidate).is_ok()) {
+            let size = candidate.package.as_ref().ok_or("Missing release package")?.installer.size;
+            let ready = InstallProgress { stage: "ready".into(), version: candidate.latest, downloaded: size, total: size };
+            session.progress = Some(ready.clone());
+            return Ok(ready);
+        }
+        session.prepared = None;
         session.installing = true;
         candidate
     };
-    let total = candidate
-        .package
-        .as_ref()
-        .map(|p| p.installer.size)
-        .unwrap_or(0);
-    progress(&s, "checking", &candidate.latest, 0, total);
+    let size = candidate.package.as_ref().map(|p| p.installer.size).unwrap_or(0);
+    progress(&s, "checking", &candidate.latest, 0, size);
     let worker = s.clone();
     let release = candidate.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || download_and_launch(&worker, &release, &dir))
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|x| x);
-    if result.is_ok() {
-        // Keep the maintenance gate closed until the process exits. The installer waits
-        // for Fixable's instance mutex to disappear before replacing the executable.
-        std::mem::forget(permit);
-        app.exit(0);
-    } else {
-        if let Ok(mut session) = s.inner.lock() {
-            session.installing = false;
+    let result = tauri::async_runtime::spawn_blocking(move || download_verified(&worker, &release, &dir))
+        .await.map_err(|e| e.to_string()).and_then(|r| r);
+    let mut session = s.inner.lock().map_err(|_| "Update state unavailable")?;
+    session.installing = false;
+    match result {
+        Ok(prepared) => {
+            let ready = InstallProgress { stage: "ready".into(), version: candidate.latest, downloaded: size, total: size };
+            session.prepared = Some(prepared);
+            session.progress = Some(ready.clone());
+            Ok(ready)
         }
-        progress(&s, "failed", &candidate.latest, 0, total);
+        Err(error) => {
+            session.progress = Some(InstallProgress { stage: "failed".into(), version: candidate.latest, downloaded: 0, total: size });
+            Err(error)
+        }
     }
-    result
+}
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: State<'_, Arc<UpdateState>>,
+    gate: State<'_, Arc<OperationGate>>,
+    automatic: bool,
+) -> Result<(), String> {
+    let dir = installation_dir()?;
+    if automatic && !auto_install_enabled() {
+        return Err("Automatic installation is disabled.".into());
+    }
+    // A running repair, scan or maintenance operation prevents restarting.
+    let permit = gate.inner().update()?;
+    let s = state.inner().clone();
+    let mut prepared = {
+        let mut session = s.inner.lock().map_err(|_| "Update state unavailable")?;
+        if session.installing || session.checking {
+            return Err("An update operation is already running".into());
+        }
+        let prepared = session.prepared.take().ok_or("Download and verify the update first.")?;
+        session.installing = true;
+        prepared
+    };
+    let version = prepared.release.latest.clone();
+    let size = prepared.release.package.as_ref().map(|p| p.installer.size).unwrap_or(0);
+    progress(&s, "checking", &version, size, size);
+    let worker = s.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let result = launch_prepared(&worker, &mut prepared, &dir, automatic);
+        (result, prepared)
+    }).await.map_err(|e| e.to_string());
+    match result {
+        Ok((Ok(()), _prepared)) => {
+            // The verified installer waits for Fixable's process mutex before
+            // replacing the executable and reopening the new installed build.
+            std::mem::forget(permit);
+            app.exit(0);
+            Ok(())
+        }
+        Ok((Err(error), prepared)) => {
+            let mut session = s.inner.lock().map_err(|_| "Update state unavailable")?;
+            session.installing = false;
+            // Keep the staged file only in this process; it is rechecked on
+            // every retry. A changed release/invalid hash must be downloaded anew.
+            let invalid = error.contains("release changed") || error.contains("hash mismatch") || error.contains("installer was changed");
+            if !invalid {
+                session.prepared = Some(prepared);
+                session.progress = Some(InstallProgress { stage: "ready".into(), version, downloaded: size, total: size });
+            } else {
+                session.candidate = None;
+                session.progress = Some(InstallProgress { stage: "failed".into(), version, downloaded: 0, total: size });
+            }
+            Err(error)
+        }
+        Err(error) => {
+            if let Ok(mut session) = s.inner.lock() {
+                session.installing = false;
+                session.progress = Some(InstallProgress { stage: "failed".into(), version, downloaded: 0, total: size });
+            }
+            Err(error)
+        }
+    }
 }

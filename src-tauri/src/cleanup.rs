@@ -134,7 +134,14 @@ fn storage_root_for_profile(profile: &Path, input: &str) -> Result<PathBuf, Stri
         "Videos",
     ]
     .iter()
-    .filter_map(|n| profile.join(n).canonicalize().ok())
+    .filter_map(|n| {
+        let known = profile.join(n);
+        if safe_path(&known) && known.is_dir() {
+            known.canonicalize().ok()
+        } else {
+            None
+        }
+    })
     .any(|p| canonical.starts_with(p));
     if !permitted {
         return Err("For safety, select a folder inside Downloads, Documents, Desktop, Pictures, Music or Videos in your user profile.".into());
@@ -276,10 +283,38 @@ fn digest(f: &Entry, cancel: &AtomicBool) -> io::Result<[u8; 32]> {
     if !safe_path(&f.file) {
         return Err(io::Error::other("Linked path"));
     }
-    let mut file = File::open(&f.file)?;
+    if !policy::in_root(&f.file, &f.root) {
+        return Err(io::Error::other("Path outside scanned root"));
+    }
+    let mut ancestors: Vec<_> = f.file.ancestors().skip(1).collect();
+    ancestors.reverse();
+    let mut guards = vec![];
+    for path in ancestors {
+        let handle = OpenOptions::new()
+            .access_mode(0x80)
+            .share_mode(1)
+            .custom_flags(0x02000000 | 0x00200000)
+            .open(path)?;
+        let metadata = handle.metadata()?;
+        if !metadata.is_dir() || !plain(&metadata) {
+            return Err(io::Error::other("Linked or non-directory ancestor"));
+        }
+        guards.push(handle);
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .custom_flags(0x00200000)
+        .open(&f.file)?;
     let m = file.metadata()?;
-    if !plain(&m) || m.len() != f.bytes || m.last_write_time() != f.modified {
-        return Err(io::Error::other("File changed"));
+    if !plain(&m)
+        || !m.is_file()
+        || m.len() != f.bytes
+        || m.last_write_time() != f.modified
+        || m.creation_time() != f.created
+        || file_identity(&file).is_none()
+    {
+        return Err(io::Error::other("File changed or has links"));
     }
     let mut hash = Sha256::new();
     let mut buf = [0u8; 65536];

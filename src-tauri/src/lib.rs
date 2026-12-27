@@ -29,6 +29,8 @@ pub fn run() {
                 } else if window.state::<Arc<tools::RepairState>>().running() {
                     api.prevent_close();
                     let _ = window.emit("repair-close-blocked", ());
+                } else {
+                    window.state::<Arc<updates::UpdateState>>().discard_prepared();
                 }
             }
         })
@@ -58,6 +60,8 @@ pub fn run() {
             tools::open_tool,
             updates::get_update_info,
             updates::check_update,
+            updates::set_auto_install,
+            updates::download_update,
             updates::install_update,
             updates::update_progress
         ])

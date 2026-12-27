@@ -103,10 +103,13 @@ pub async fn open_msi_uninstaller(
         }
         // Only a Windows Installer product GUID, not any executable/string taken from the registry.
         windows::command("msiexec.exe")?
-            .args(["/x", &product])
-            .spawn()
-            .map(|_| ())
+            .args(["/x", &product, "/norestart"])
+            .status()
             .map_err(|e| e.to_string())
+            .and_then(|status| match status.code() {
+                Some(0 | 1602 | 1641 | 3010) => Ok(()),
+                _ => Err(format!("Windows Installer exited with {status}")),
+            })
     })
     .await
     .map_err(|e| e.to_string())?

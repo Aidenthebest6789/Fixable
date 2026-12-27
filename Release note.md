@@ -1,1 +1,6 @@
-Added a release note page & removed the link for release notes.
+- Separated verified update downloads from installation and restart.
+- Added opt-in automatic update installation and restart in Settings.
+- Kept installed release notes and version tied to the running app.
+- Improved storage scanning path protections and made application uninstall operations block update installation until finished.
+- Restored missing installer source assets and app icon resources.
+- Prevented the installer builder from packaging stale executables with a new version.

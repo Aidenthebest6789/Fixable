@@ -31,12 +31,9 @@ try {
         }
     }
     if (!$ISCCPath -or !(Test-Path -LiteralPath $ISCCPath -PathType Leaf)) {throw 'Inno Setup 6 (6.3 or later) is required. Install with winget install --id JRSoftware.InnoSetup -e.'}
-    if (!$SkipBuild) {
-        cargo build --locked --release --target x86_64-pc-windows-msvc
-        if ($LASTEXITCODE -ne 0) {throw 'Rust release build failed.'}
-    } else {
-        Write-Warning 'SkipBuild reuses the existing binary. Normal rebuilds compile the current version.'
-    }
+    if ($SkipBuild) {throw '-SkipBuild is disabled: packaging an old executable could advertise features that are not installed. Run the normal incremental build instead.'}
+    cargo build --locked --release --target x86_64-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) {throw 'Rust release build failed.'}
     $binary=Get-Item -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/fixable.exe'
     if ($binary.Length -le 0) {throw 'Release binary is empty.'}
     $out=New-Item -ItemType Directory -Path 'release-dist' -Force

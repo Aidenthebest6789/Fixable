@@ -70,6 +70,7 @@ Name: "{autodesktop}\Fixable"; Filename: "{app}\fixable.exe"; WorkingDir: "{app}
 
 [Registry]
 Root: HKLM64; Subkey: "SOFTWARE\Fixable\Installation"; ValueType: string; ValueName: "InstallerKind"; ValueData: "inno-v1"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKLM64; Subkey: "SOFTWARE\Fixable\Installation"; ValueType: dword; ValueName: "AutoInstallUpdates"; ValueData: "0"; Flags: createvalueifdoesntexist uninsdeletevalue uninsdeletekeyifempty
 Root: HKLM64; Subkey: "SOFTWARE\Fixable\Installation"; ValueType: string; ValueName: "TermsSha256"; ValueData: "{#TermsDigest}"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: RecordTermsAcceptance
 
 ; Fresh installs do not automatically start the elevated application.
