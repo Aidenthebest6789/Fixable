@@ -12,7 +12,7 @@ npm ci
 cargo run
 ```
 
-Run `cargo run` from the project root or src-tauri. Cargo builds TypeScript and embeds its frontend files, without starting a separate Vite server. Unchanged assets are cached; close the app and run again after source changes. For optional Vite hot reload, use `npm run tauri dev -- --no-default-features`.
+Run `cargo run` from the project root or src-tauri. Cargo builds TypeScript and embeds its frontend files, without starting a separate Vite server. Unchanged assets are cached; close the app and run again after source changes. Live reload is disabled. `npm run dev` also launches Cargo with embedded assets. Saving files cannot change a running executable; restarting a developer build compiles local changes. To test GitHub-only updates, launch the installed Start menu copy, not Cargo.
 
 The root Cargo.toml and Cargo.lock now define the workspace. The old src-tauri/Cargo.lock is obsolete and ignored; the Git push helper removes it from tracking when you confirm your first push. The target directory stays at src-tauri/target so installer paths are unchanged.
 
@@ -39,7 +39,7 @@ SFC specific files use /scanfile= and /verifyfile= with an existing file within 
 
 Official public repository: https://github.com/Aidenthebest6789/Fixable
 
-Fixable checks stable GitHub releases in the existing Software updates page. Clicking the update button downloads the custom Inno Setup installer after checking the release's immutability, exact asset names/URLs, version, required GitHub SHA-256 digests and custom manifest. It verifies the staged installer again before starting it from the fixed Program Files installation. Fixable exits and the installer waits for its instance lock to clear, replaces the executable and relaunches it. No browser, background service, arbitrary download URL or signing-key setup is used. Automatic checks only announce updates.
+Fixable checks stable GitHub releases in the existing Software updates page. Checking for updates only retrieves release metadata. Clicking Install update downloads the custom Inno Setup installer after checking the release's immutability, exact asset names/URLs, version, required GitHub SHA-256 digests and custom manifest. It verifies the staged installer again before starting it from the fixed Program Files installation. Fixable exits and the installer waits for its instance lock to clear, replaces the executable and relaunches it. No browser, background service, arbitrary download URL or signing-key setup is used. Automatic checks only announce updates.
 
 This is GitHub/TLS and hash-based verification, NOT a publisher code signature. It intentionally refuses mutable releases and missing/mismatched digests. A compromised GitHub account or workflow could still publish a malicious *new* release. Protect your GitHub account and main branch. Windows may show Unknown Publisher, SmartScreen or UAC; never bypass warnings for an untrusted download. Developer builds do not execute updates.
 

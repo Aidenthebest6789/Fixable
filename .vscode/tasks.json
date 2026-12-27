@@ -17,12 +17,6 @@
       }
     },
     {
-      "label": "Fixable: Dev (hot reload)",
-      "type": "shell",
-      "command": "npm run tauri dev -- --no-default-features",
-      "problemMatcher": []
-    },
-    {
       "label": "Fixable: Build installer",
       "type": "shell",
       "command": "powershell.exe",

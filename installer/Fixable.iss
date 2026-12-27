@@ -56,7 +56,7 @@ Name: "{autodesktop}\Fixable"; Filename: "{app}\fixable.exe"; WorkingDir: "{app}
 Root: HKLM64; Subkey: "SOFTWARE\Fixable\Installation"; ValueType: string; ValueName: "InstallerKind"; ValueData: "inno-v1"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]
-Filename: "{app}\fixable.exe"; Description: "Launch Fixable"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\fixable.exe"; Description: "Launch Fixable"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runascurrentuser
 Filename: "{app}\fixable.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent runascurrentuser; Check: IsFixableUpdate
 
 [UninstallDelete]
@@ -81,6 +81,11 @@ begin
   Result := ExpandConstant('{param:FIXABLEUPDATE|0}') = '1';
 end;
 
+function IsFixableRunning: Boolean;
+begin
+  Result := CheckForMutexes('{#AppMutexName}');
+end;
+
 function WebView2Present: Boolean;
 var V: String;
 begin
@@ -98,12 +103,12 @@ begin
   Result := False;
   if IsFixableUpdate then begin
     I := 0;
-    while CheckForMutexes('{#AppMutexName}') and (I < 200) do begin
+    while IsFixableRunning and (I < 200) do begin
       Sleep(150);
       I := I + 1;
     end;
   end;
-  if CheckForMutexes('{#AppMutexName}') then begin
+  if IsFixableRunning then begin
     SuppressibleMsgBox('Close Fixable and finish any maintenance operations before installing. Setup will not force-close it.', mbError, MB_OK, IDOK);
     Exit;
   end;
@@ -127,9 +132,11 @@ begin
     Exit;
   end;
   Attributes := GetFileAttributesW(WizardDirValue);
-  if (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0) then
+  if (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0) then begin
     Result := 'The installation folder is a reparse point. Setup refuses to install there.';
-  if CheckForMutexes('{#AppMutexName}') then
+    Exit;
+  end;
+  if IsFixableRunning then
     Result := 'Fixable is running. Close it before continuing.';
 end;
 
@@ -141,7 +148,7 @@ end;
 
 function InitializeUninstall: Boolean;
 begin
-  Result := not CheckForMutexes('{#AppMutexName}');
+  Result := not IsFixableRunning;
   if not Result then
-    MsgBox('Close Fixable before uninstalling. Ongoing repairs will not be interrupted.', mbError, MB_OK);
+    SuppressibleMsgBox('Close Fixable before uninstalling. Ongoing repairs will not be interrupted.', mbError, MB_OK, IDOK);
 end;

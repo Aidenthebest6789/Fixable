@@ -71,3 +71,12 @@ The updated frontend production build and Windows-target Rust test-code check pa
 - Node test harness with mocked DOM and IPC exercised the default Downloads preset, actual path forwarding, custom input validation, scan-time control disabling, and missing/failed preset fallback. Native Windows tests and visual WebView2 testing were not run.
 - On Windows, verify the Beta tag and administrator note at normal and minimum window sizes in light and dark mode. Open Storage, switch presets, check the resolved folder path, select Custom and verify Scan now stays disabled until a nonblank path is entered. Scan a disposable Downloads test subfolder, cancel, and verify controls re-enable. Missing or linked presets should not be offered.
 - Run from an already elevated PowerShell to avoid error 740. Launch normally from Explorer to confirm the expected Windows UAC prompt. Do not disable UAC.
+
+## Embedded frontend and release-only regression checks
+
+- Launch `cargo run`; edit a visible label and save. The running app must not change, even after navigation. Close and rerun Cargo to see local changes.
+- Install a published release and open it from Start. Edit and build local source; the installed copy must remain unchanged. Push source without a tag and check again; no new version should appear.
+- Publish a higher immutable stable tag. Check for updates: the page should show the new version without starting the installer. Select Install update to install it.
+- A failed GitHub check must show its attempt time and an unavailable latest version. A debug build must never install an update.
+- Verify Cargo outputs under src-tauri/target and the Inno Setup build can find the release executable.
+- These new checks require Windows; they have not been executed in this patch environment.

@@ -57,7 +57,7 @@ fn fetch_latest() -> Result<Update, String> {
         .map_err(|e| format!("Cannot reach GitHub: {e}"))?;
     let status = response.status();
     if status.as_u16() == 404 {
-        return Err("No public stable Fixable release has been published yet. Wait for the GitHub Actions release to finish.".into());
+        return Err("GitHub returned 404. Confirm the official repository is public and a stable release has been published. If publishing is in progress, wait for GitHub Actions to finish.".into());
     }
     if status.as_u16() == 403 || status.as_u16() == 429 {
         return Err(

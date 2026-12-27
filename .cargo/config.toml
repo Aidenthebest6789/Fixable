@@ -1,2 +1,12 @@
+# Keep Cargo, the installer and CI on the same output directory.
 [build]
 target-dir = "src-tauri/target"
+[target.'cfg(windows)']
+runner = [
+    "powershell.exe",
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    "scripts/run-dev.ps1",
+]

@@ -9,12 +9,15 @@ permissions:
   contents: read
 concurrency:
   group: fixable-windows-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -31,7 +34,7 @@ jobs:
         run: |
           $v = node scripts/version.mjs
           if ($LASTEXITCODE -ne 0 -or !$v) { throw "Fixable version files must agree" }
-          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Tag must match the app version" }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -cne "v$v") { throw "Tag must match the app version" }
           "version=$v" >> $env:GITHUB_OUTPUT
       - run: npm ci
       - run: npm run build
@@ -60,6 +63,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Aidenthebest6789/Fixable'
     needs: build
     runs-on: windows-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -84,13 +88,20 @@ jobs:
           $m = Get-Content -LiteralPath release/latest.json -Raw | ConvertFrom-Json
           $exeHash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($m.schema -ne 1 -or $m.installer_kind -ne 'inno-v1' -or "v$($m.version)" -ne $tag -or $m.name -cne $exe.Name -or $m.sha256 -ne $exeHash -or $m.size -ne $exe.Length -or $m.url -cne "https://github.com/$repo/releases/download/$tag/$($exe.Name)") { throw 'Manifest mismatch' }
+          # All releases for this tag, drafts included.
+          function Get-TagReleases {
+            $lines = @(gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`")")
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot list releases.' }
+            $lines | ForEach-Object { $_ | ConvertFrom-Json }
+          }
+          if (@(Get-TagReleases).Count -ne 0) { throw "A release or draft for $tag already exists. Inspect it before retrying." }
           $arguments = @('release','create',$tag) + @($files.FullName) + @('--repo',$repo,'--title',"Fixable $tag",'--generate-notes','--verify-tag','--draft')
           & gh @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Draft upload failed. Check existing draft; do not overwrite a published release.' }
           # Read GitHub's own stored digests while this is still a draft.
-          $raw = gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`")" 
-          if ($LASTEXITCODE -ne 0 -or !$raw) { throw 'Cannot inspect uploaded draft.' }
-          $draft = $raw | ConvertFrom-Json
+          $drafts = @(Get-TagReleases)
+          if ($drafts.Count -ne 1) { throw "Expected exactly one draft for $tag" }
+          $draft = $drafts[0]
           if (!$draft.draft -or @($draft.assets).Count -ne 3) { throw 'Draft upload incomplete.' }
           foreach ($f in $files) {
             $asset = @($draft.assets | Where-Object { $_.name -ceq $f.Name -and $_.state -eq 'uploaded' })
@@ -99,8 +110,10 @@ jobs:
           }
           gh release edit $tag --repo $repo --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw 'Publishing failed; check draft.' }
-          $published = gh api "repos/$repo/releases/tags/$tag" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $published.draft -or $published.prerelease -or !$published.immutable) {
+          $raw = gh api "repos/$repo/releases/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the published release.' }
+          $published = $raw | ConvertFrom-Json
+          if ($published.draft -or $published.prerelease -or !$published.immutable) {
             throw 'Published release is not immutable. Fixable will refuse it. Enable release immutability and publish a NEW tag.'
           }
           Write-Host "Published immutable release https://github.com/$repo/releases/tag/$tag"

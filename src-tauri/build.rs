@@ -4,6 +4,10 @@ fn main() {
     // Cargo watches the frontend inputs, not node_modules. The helper checks content
     // fingerprints before doing any TypeScript/Vite work, so unchanged runs stay fast.
     println!("cargo:rerun-if-changed=build.rs");
+    assert!(
+        env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_some(),
+        "Fixable requires embedded frontend assets. Build with default features."
+    );
     for input in [
         "../index.html",
         "../src",
@@ -29,7 +33,7 @@ fn main() {
         }
     }
 
-    if !tauri_build::is_dev() {
+    {
         let manifest =
             PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest directory"));
         let root = manifest.parent().expect("Fixable project root");

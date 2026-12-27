@@ -4,8 +4,6 @@
     "version": "0.1.0",
     "identifier": "app.fixable.desktop",
     "build": {
-        "beforeDevCommand": "npm run dev",
-        "devUrl": "http://127.0.0.1:1420",
         "beforeBuildCommand": "npm run build",
         "frontendDist": "../dist"
     },
@@ -24,8 +22,8 @@
             }
         ],
         "security": {
-            "csp": "default-src 'self'; img-src 'self' asset: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'",
-            "devCsp": "default-src 'self'; img-src 'self' asset: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://127.0.0.1:1420 ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'"
+            "freezePrototype": true,
+            "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
         }
     },
     "bundle": {
