@@ -14,20 +14,20 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      signing: ${{ steps.version.outputs.signing }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> src-tauri/target
+      - name: Prepare Rust (runner toolchain)
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Rust target setup failed" }
       - name: Validate version
         id: version
         shell: pwsh
@@ -36,10 +36,21 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !$v) { throw "Fixable version files must agree" }
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -cne "v$v") { throw "Tag must match the app version" }
           "version=$v" >> $env:GITHUB_OUTPUT
+          $signing = node scripts/release-signature.mjs --status
+          if ($LASTEXITCODE -ne 0 -or $signing -notin @("legacy","signed")) { throw "Invalid publisher key" }
+          if (Test-Path -LiteralPath security/signpath-config.json) {
+            if ($signing -ne 'signed') { throw 'SignPath releases require the pinned local updater key.' }
+            $signing = 'signpath'
+          }
+          "signing=$signing" >> $env:GITHUB_OUTPUT
       - run: npm ci
+        if: steps.version.outputs.signing != 'signpath' || github.ref_type != 'tag'
       - run: npm run build
+        if: steps.version.outputs.signing != 'signpath' || github.ref_type != 'tag'
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        if: steps.version.outputs.signing != 'signpath' || github.ref_type != 'tag'
       - name: Install Inno Setup if needed
+        if: steps.version.outputs.signing != 'signpath' || github.ref_type != 'tag'
         shell: pwsh
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
@@ -49,26 +60,30 @@ jobs:
           }
           if (!(Test-Path -LiteralPath $iscc)) { throw 'Could not find Inno Setup compiler' }
       - name: Build branded Inno Setup installer and manifest
+        if: steps.version.outputs.signing != 'signpath' || github.ref_type != 'tag'
         shell: pwsh
         run: .\build-installer.ps1
       - name: Test release asset staging
-        run: node --test scripts/stage-release.test.mjs
+        if: steps.version.outputs.signing != 'signpath' || github.ref_type != 'tag'
+        run: node --test scripts/stage-release.test.mjs scripts/release-signature.test.mjs scripts/repair-terminal.test.mjs scripts/monitor-policy.test.mjs scripts/signpath-integration.test.mjs
       - name: Stage exact verified release assets
+        if: steps.version.outputs.signing != 'signpath' || github.ref_type != 'tag'
         run: node scripts/stage-release.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.version.outputs.signing != 'signpath' || github.ref_type != 'tag'
         with:
           name: Fixable-Windows-Release
           path: release-dist/release-upload/
           if-no-files-found: error
   publish:
-    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Aidenthebest6789/Fixable'
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Aidenthebest6789/Fixable' && needs.build.outputs.signing == 'legacy'
     needs: build
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: Fixable-Windows-Release
           path: release
