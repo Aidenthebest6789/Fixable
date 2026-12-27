@@ -1,6 +1,6 @@
 [package]
 name = "fixable"
-version = "0.1.7"
+version = "0.1.8"
 description = "Lightweight Windows PC care"
 edition = "2021"
 
