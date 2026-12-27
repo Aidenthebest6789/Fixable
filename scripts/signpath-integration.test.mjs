@@ -40,3 +40,16 @@ test("Inno sets matching product metadata and embeds separately signed uninstall
   assert.match(iss,/SignedUninstallerDir=\{#SignPathUninstallerDir\}/);
   assert.match(iss,/Source: "\.\.\\LICENSE"/);
 });
+
+test("release requires committed SignPath files before version bumps or tag creation", () => {
+  assert.match(release, /function Assert-CommittedReleaseFile/);
+  assert.match(release, /'ls-tree', '--full-tree', '--name-only', 'HEAD', '--', \$Path/);
+  assert.match(release, /\$tracked -cne \$Path/);
+  assert.match(release, /'\.github\/signpath-windows\.template\.yml'/);
+  const required = release.indexOf("foreach ($path in $requiredReleaseFiles) { Assert-CommittedReleaseFile $path }");
+  const bump = release.indexOf("Invoke-Checked 'npm.cmd' @('version'");
+  const tag = release.indexOf("Invoke-Checked 'git' @('tag', '-a'");
+  assert.ok(required >= 0 && required < bump && bump < tag);
+  assert.match(release, /Assert-CommittedReleaseFile 'security\/signpath-config\.json'/);
+  assert.match(release, /Assert-CommittedReleaseFile '\.github\/workflows\/signpath-windows\.yml'/);
+});

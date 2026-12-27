@@ -37,6 +37,20 @@ function Set-FileVersion {
     $text = $rx.Replace($text, ('${1}' + $NewVersion + '${2}'), 1)
     [IO.File]::WriteAllText($absolute, $text, [Text.UTF8Encoding]::new($false))
 }
+# GitHub Actions works from the tagged commit, not this machine's working
+# directory. A required file can exist locally yet be omitted from Git (for
+# example by a global ignore rule), so existence checks alone are insufficient.
+function Assert-CommittedReleaseFile {
+    param([string]$Path)
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Required release file missing: $Path. Extract the complete source patch before publishing."
+    }
+    $tracked = Read-Checked 'git' @('ls-tree', '--full-tree', '--name-only', 'HEAD', '--', $Path)
+    if ($tracked -cne $Path) {
+        throw "Required release file is not committed in HEAD: $Path. Stage this reviewed public file explicitly (git add -f -- $Path), commit and push, then retry. No release tag was created."
+    }
+}
+
 function Read-Versions {
     return (Read-Checked 'node' @('scripts/version.mjs')).Trim()
 }
@@ -66,6 +80,30 @@ try {
     }
 
     if (Read-Checked 'git' @('status', '--porcelain')) { throw 'Commit your intended changes first.' }
+    # These files are read by the release tests even before SignPath activation.
+    # Reject an incomplete checkout before building, bumping versions or tagging.
+    $requiredReleaseFiles = @(
+        '.github/signpath-windows.template.yml',
+        '.github/workflows/windows.yml',
+        'release.ps1',
+        'scripts/stage-release.mjs',
+        'scripts/stage-release.test.mjs',
+        'scripts/release-signature.mjs',
+        'scripts/release-signature.test.mjs',
+        'scripts/repair-terminal.test.mjs',
+        'scripts/monitor-policy.test.mjs',
+        'scripts/signpath-integration.test.mjs',
+        'scripts/finish-signpath-release.ps1',
+        'scripts/signpath-build.ps1',
+        'setup-signpath.ps1',
+        'security/signpath/app.xml',
+        'security/signpath/uninstaller.xml',
+        'security/signpath/installer.xml',
+        'installer/Fixable.iss',
+        'src-tauri/tauri.conf.json'
+    )
+    foreach ($path in $requiredReleaseFiles) { Assert-CommittedReleaseFile $path }
+
     # Check that the publishing workflow and staging script were installed together.
     # This catches a partially extracted patch before creating a new version or tag.
     $workflow = Get-Content -LiteralPath '.github/workflows/windows.yml' -Raw
@@ -84,6 +122,8 @@ try {
     if ($signPathEnabled -ne $signPathWorkflow) {throw 'Incomplete SignPath setup. Run setup-signpath.ps1 before publishing.'}
     if ($signPathEnabled -and !$signed) {throw 'SignPath mode requires the existing pinned local update-signing key.'}
     if ($signPathEnabled) {
+        Assert-CommittedReleaseFile 'security/signpath-config.json'
+        Assert-CommittedReleaseFile '.github/workflows/signpath-windows.yml'
         $c=Get-Content -LiteralPath 'security/signpath-config.json' -Raw | ConvertFrom-Json
         if ($c.actionCommit -notmatch '^[0-9a-f]{40}$' -or !$c.publisher -or !$c.projectSlug -or !$c.policySlug -or [guid]$c.organizationId -eq [guid]::Empty) {throw 'Invalid SignPath config. No tag created.'}
         $template=Get-Content -LiteralPath '.github/signpath-windows.template.yml' -Raw
