@@ -80,6 +80,10 @@ try {
     & git merge-base --is-ancestor origin/main HEAD
     if ($LASTEXITCODE -ne 0) { throw 'main is behind origin/main, or origin/main does not exist. Integrate remote changes or push the initial commit first.' }
 
+    $notesFile = Get-Item -LiteralPath 'Release note.md'
+    if ($notesFile.PSIsContainer -or $notesFile.Length -gt 64KB -or [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($notesFile.FullName))) {
+        throw 'Fill in Release note.md before publishing (maximum 64 KiB).'
+    }
     $old = Read-Versions
     $v = [version]$old
     $next = switch ($Version) {
@@ -147,7 +151,7 @@ try {
     Invoke-Checked 'gh' @('run', 'watch', "$runId", '--repo', $Repo, '--exit-status')
     $release = Read-Checked 'gh' @('api',"repos/$Repo/releases/tags/$tag") | ConvertFrom-Json
     if ($release.draft -or $release.prerelease -or !$release.immutable) { throw 'Release is not public, stable and immutable. Enable immutability and publish a new version.' }
-    foreach ($asset in @("Fixable-$tag.zip", "Fixable-Setup-$tag.exe", "Fixable-Setup.exe", "latest.json")) {
+    foreach ($asset in @("Fixable-$tag.zip", "Fixable-Setup-$tag.exe", "Fixable-Setup.exe", "latest.json", "Release-note.md")) {
         if (@($release.assets | Where-Object { $_.name -ceq $asset -and $_.size -gt 0 -and $_.state -eq 'uploaded' -and $_.digest -match '^sha256:[0-9a-fA-F]{64}$' }).Count -ne 1) { throw "Release is missing a verified asset: $asset." }
     }
     $publicInstaller = $release.assets | Where-Object { $_.name -ceq 'Fixable-Setup.exe' }

@@ -11,6 +11,7 @@ fn main() {
     for input in [
         "../index.html",
         "../src",
+        "../Release note.md",
         "../tsconfig.json",
         "../package.json",
         "../package-lock.json",

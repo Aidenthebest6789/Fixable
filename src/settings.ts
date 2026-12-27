@@ -1,3 +1,4 @@
+import installedReleaseNotes from "../Release note.md?raw";
 import { logoUrl, $, esc, toast, confirmAction, record, Page, LogEntry, bytes } from "./ui";
 import { REPOSITORY, automaticUpdates, setAutomaticUpdates, updateSnapshot, subscribeUpdates, checkForUpdates, installAvailableUpdate } from "./update-client";
 export const settingsPage: Page = {
@@ -34,7 +35,7 @@ export const updatesPage: Page = {
   <div><dt>Last checked</dt><dd id="checked-at">Not yet</dd></div>
   <div><dt>Download size</dt><dd id="update-size">—</dd></div>
  </dl></section>
- <section class="card stack"><div class="spread"><h2>Release notes</h2><span id="release-date" class="muted"></span></div><div id="release" class="release-notes muted">Check for updates to view what's new.</div></section>
+ <section class="card stack"><div class="spread"><h2>Release notes</h2><span id="release-date" class="muted"></span></div><div id="release" class="release-notes muted">Reading release notes…</div></section>
  <section class="card stack"><h2>Update preferences</h2><label class="spread update-pref"><span><strong>Automatically check for updates</strong><p class="muted">Check every 10 minutes while Fixable is open and visible. Updates install only after you select Install update.</p></span><input type="checkbox" id="auto-updates" ${automaticUpdates() ? "checked" : ""}></label><div class="update-source"><strong>Official update source</strong><span class="muted">${esc(REPOSITORY)}</span><small>GitHub release immutability and SHA-256 checks are required before installation.</small></div></section></div>`;
         let lastRelease = "";
         function draw() {
@@ -57,9 +58,14 @@ export const updatesPage: Page = {
                 if (p.stage === "downloading" && p.total) bar.value = pct; else bar.removeAttribute("value");
                 $("progress-detail").textContent = p.stage === "downloading" ? bytes(p.downloaded) + " of " + bytes(p.total) : p.stage === "installing" ? "Fixable will close and reopen after the Windows installer finishes." : "Checking the official release and installer SHA-256.";
             }
-            const key = r ? JSON.stringify([r.release_tag, r.notes, r.title]) : "";
-            if (lastRelease !== key) { lastRelease = key; $("release").innerHTML = r ? `<h3>${esc(r.title)}</h3><pre>${esc(r.notes || "No release notes provided.")}</pre>` : "Check for updates to view what's new." }
-            $("release-date").textContent = r?.published_at ? new Date(r.published_at).toLocaleDateString() : "";
+            // Show bundled notes immediately (including offline); a successful check
+            // displays the published newer version's release body from Release note.md.
+            const remote = r?.newer_version ? r : null;
+            const heading = remote ? "Fixable v" + remote.latest : s.current ? "Installed version · v" + s.current : "Installed version";
+            const notes = remote ? remote.notes.trim() : installedReleaseNotes.trim();
+            const key = JSON.stringify([heading, notes]);
+            if (lastRelease !== key) { lastRelease = key; $("release").innerHTML = `<h3>${esc(heading)}</h3><pre>${esc(notes || "No release notes provided.")}</pre>` }
+            $("release-date").textContent = remote?.published_at ? new Date(remote.published_at).toLocaleDateString() : "";
         }
         $("auto-updates").onchange = () => { const on = $<HTMLInputElement>("auto-updates").checked; setAutomaticUpdates(on); record("Settings", "Automatic update checks " + (on ? "enabled" : "disabled")) };
         $("check-update").onclick = () => { const s = updateSnapshot(); if (s.result?.available && s.canInstall) void installAvailableUpdate(); else void checkForUpdates(true) };

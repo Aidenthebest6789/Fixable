@@ -1,0 +1,1 @@
+Added a release note page & removed the link for release notes.

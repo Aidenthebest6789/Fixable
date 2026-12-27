@@ -2,6 +2,18 @@
 
 Windows 10/11 x64 PC care, built with Rust, Tauri 2 and TypeScript. Includes the dashboard, cleanup, storage, app management, system repair, local settings and GitHub update checks. The lockfile resolves Tauri 2.13.1.
 
+## Download Fixable
+
+**[Download Fixable for Windows](https://github.com/Aidenthebest6789/Fixable/releases/latest/download/Fixable-Setup.exe)**
+
+The public installer always downloads the latest successfully published stable release. Windows 10/11 x64 users do not need the source code, GitHub CLI, Rust, Node.js, VS Code or a development server. Close Fixable if it is running, run the installer, accept the terms and approve the standard Windows administrator prompt, then launch Fixable from Start. Microsoft Edge WebView2 Evergreen Runtime is required; if it is missing, install the runtime before retrying Setup.
+
+See [Releases](https://github.com/Aidenthebest6789/Fixable/releases) for version history, release notes and manual ZIP downloads. Review the release download and Windows publisher warning before running the installer. The installer and in-app update checks depend on public, immutable GitHub releases, not your development computer.
+
+For a future website, use that same permanent URL as the download button's link. No per-version website link changes or installer hosting on your own computer are required.
+
+The rest of this README is for building or publishing Fixable from its source.
+
 ## Setup on Windows
 Install Node.js LTS, Rust stable MSVC, Visual Studio 2022 Build Tools (Desktop development with C++, Windows SDK), and Microsoft Edge WebView2 Runtime. See https://v2.tauri.app/start/prerequisites/.
 Open the project root in VS Code and use an Administrator PowerShell (Fixable requests UAC). Windows controls elevation: Fixable does not bypass UAC or modify its settings. Launching from an already elevated terminal avoids a separate elevation prompt for the app. An ordinary terminal can get Windows error 740.
@@ -93,11 +105,23 @@ winget install --id JRSoftware.InnoSetup -e
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1
 ```
 
-This calls the x64 Rust release build, Inno Setup and packaging; output is in release-dist. The installer requires no competing Vite server. Move existing local release-dist assets aside before rebuilding the same version; the script refuses overwrites.
+This automatically uses the current version checked by `scripts/version.mjs`, builds the x64 release binary, and passes that version to Inno Setup (including the installer's Windows version resource). The generated installer is always `release-dist/Fixable-Setup.exe`. Re-run the same command to replace previous generated release assets after a successful build; old version-suffixed local installers and older generated ZIPs are retired. Unrelated output files are preserved. Save older installer builds elsewhere if you need an archive. A failed compilation leaves the previous output unchanged.
+
+Local output: `Fixable-Setup.exe`, the current version's manual ZIP, `Release note.md` and `latest.json`. The manifest intentionally refers to a versioned compatibility copy that GitHub Actions stages only when preparing publication, so existing installed versions can continue updating.
+
+### Write release notes
+
+Edit `Release note.md` in the project root before each publish. Use a short list of actual changes, without generated GitHub compare links. The file is embedded into the app for offline installed-version notes, included in the manual ZIP, and used verbatim as the GitHub release description. The public release also includes it under the URL-safe name `Release-note.md`. When the app checks for a newer release, its Software updates page shows the published notes instead of opening a browser.
 
 ### Publishing updates
 
-After initially connecting your repository and setting release immutability:
+After initially connecting your public repository and setting release immutability, edit `Release note.md` and run this regular one-command update:
+
+```powershell
+.\update.ps1 "Describe your changes"
+```
+
+Your computer can be turned off after the release is successfully published; GitHub serves the release assets to users. If the repo is private, the publishing script refuses it. Review the repository for secrets or personal files before making it public. The separate commands below are still available for advanced use:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\update-github.ps1 "Switch to custom updater and installer"
@@ -113,9 +137,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 patch -Wait
 
 The release script validates public visibility and immutability before pushing a tag. GitHub Actions runs tests, compiles the Inno installer, packages its manual ZIP and release manifest, uploads a draft, compares GitHub's recorded upload digests with local SHA-256, then publishes and confirms immutability. Assets:
 - Fixable-Setup.exe (unversioned public download; identical to the versioned installer)
-- Fixable-Setup-vX.Y.Z.exe (verified by the existing in-app updater)
+- Fixable-Setup-vX.Y.Z.exe (compatibility copy generated in CI only, verified by previously installed clients)
 - Fixable-vX.Y.Z.zip
 - latest.json
+- Release-note.md
 
 For end-to-end testing, install the first custom release on a Windows VM, then publish a higher version and start the update inside Fixable. Failure to verify any metadata or download blocks installer launch. If the installer itself fails, the user may need to start Fixable manually or rerun the verified release; the updater does not force process termination or reboot Windows.
 

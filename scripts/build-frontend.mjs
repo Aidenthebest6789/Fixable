@@ -41,7 +41,7 @@ try {
     throw new Error("Frontend dependencies are missing. Run npm ci once in the Fixable project folder.");
   }
   const sources = [
-    "index.html", "src", "tsconfig.json", "package.json", "package-lock.json",
+    "index.html", "src", "Release note.md", "tsconfig.json", "package.json", "package-lock.json",
     "scripts/build-frontend.mjs", "node_modules/typescript/package.json",
     "node_modules/vite/package.json"
   ].map(name => join(root, name));
@@ -53,7 +53,7 @@ try {
   let cached = null;
   try { cached = JSON.parse(readFileSync(stamp, "utf8")); } catch { /* First build or invalid cache. */ }
   if (!force && cached?.node === process.version && cached?.input === input &&
-      existsSync(join(dist, "index.html")) && cached.output === hashEntries([dist])) {
+    existsSync(join(dist, "index.html")) && cached.output === hashEntries([dist])) {
     console.log("Fixable frontend is up to date.");
   } else {
     console.log("Building Fixable frontend...");
