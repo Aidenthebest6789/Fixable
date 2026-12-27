@@ -1,0 +1,52 @@
+FIXABLE - TERMS OF SERVICE
+Version 1.0
+
+Please read these terms before installing or updating Fixable. By selecting "I agree to the Terms of Service" and proceeding, you agree to use Fixable under these terms. If you do not agree, cancel the installation.
+
+1. About Fixable
+
+Fixable is a Windows PC care and system maintenance application. It provides information about your computer, storage, running applications and system health, and provides access to selected Windows maintenance and repair operations. Some functions require administrator permissions. Windows may ask for approval before those functions or Fixable itself can run.
+
+2. Use of the application
+
+You may use Fixable on computers that you own or are authorized to manage. You are responsible for deciding whether a maintenance action is appropriate for your computer and for reviewing its warnings and results. Do not use Fixable to interfere with computers or data that you do not have permission to manage.
+
+3. Maintenance and backups
+
+Maintenance operations can change files, Windows settings, applications or other system components. No cleaning or repair tool can guarantee that every problem will be detected, that every repair will succeed, or that a computer will become faster. Before carrying out an operation that could affect files or system settings, make appropriate backups, close work in progress and review the operation's description. Fixable does not replace a backup solution, antivirus product or professional diagnostic service.
+
+4. Administrator permissions
+
+Certain Windows operations require administrator access. Only approve permission requests when you understand the action and trust the installer or application. Fixable does not require you to disable Windows security features. Administrator access does not guarantee that all operations will succeed; policy, hardware, permissions and system configuration may affect availability.
+
+5. Updates and releases
+
+Fixable obtains release information from its official GitHub repository. When you choose to install an available update, Fixable may download and verify the release installer. The application may close and restart during an update. The publisher may change, add or discontinue features and releases. An internet connection may be required to check for updates or download a replacement installer. You can choose whether to use available updates.
+
+6. Local information and privacy
+
+Fixable reads local system information to provide its features. Preferences and bounded activity history are stored locally. The current app does not upload your PC maintenance history as telemetry. Requests to GitHub are used to retrieve update information and installers; GitHub and other services opened from the app may process ordinary connection information according to their own policies. Do not include sensitive files, passwords or personal information when reporting issues publicly.
+
+7. Third-party components
+
+Fixable uses Windows components and third-party software libraries. Their respective licenses and terms apply to those components. Microsoft Windows, GitHub and other named services are separate from Fixable. Fixable does not claim an endorsement or affiliation with those providers.
+
+8. Availability and limitations
+
+Fixable is provided as available. To the extent permitted by applicable law, the publisher does not promise uninterrupted operation, compatibility with every system, or any particular outcome from maintenance actions. These terms do not exclude rights, remedies, guarantees or responsibilities that cannot lawfully be excluded. If you experience an issue, stop the affected operation when safe and seek appropriate assistance.
+
+9. Repair and uninstall
+
+The Fixable maintenance program can check selected installed Fixable files against checksums embedded in the installer and restore a matching local recovery copy when available. It does not repair Windows itself in this maintenance mode. If a recovery copy is missing or invalid, obtain a new installer from the official release page. You may uninstall Fixable at any time. Uninstallation does not intentionally remove personal files or unrelated applications. Local preferences and history may remain.
+
+10. Support and revised terms
+
+Official downloads and project information:
+https://github.com/Aidenthebest6789/Fixable
+
+For issues and support:
+https://github.com/Aidenthebest6789/Fixable/issues
+
+If these terms change, the installer will require a new acceptance before applying an update that uses the changed terms. Continue only if you agree to the current terms.
+
+END OF TERMS

@@ -69,6 +69,16 @@ Do not remove the root Cargo.lock, release.ps1, update-github.ps1, or tauri.conf
 
 If the original NSIS Fixable is installed, finish any active repair, close it, uninstall it using Windows Installed apps and manually install the first Inno Setup release. Old signed-only clients cannot migrate automatically. The new installer uses a fixed protected location under 64-bit Program Files, which must not be redirected. It creates a Start menu shortcut and offers an optional desktop shortcut, with no auto-start. WebView2 Evergreen Runtime is required; Windows usually includes it. Setup prompts to obtain it separately if missing.
 
+### Installer terms and maintenance
+
+The installer uses Fixable's existing orange/navy artwork, a larger native wizard, and a dedicated Terms of Service page. Edit `installer/Terms-of-Service.txt` before distributing; this is a publisher-review draft, not legal advice. The user must scroll to the bottom and check the consent box. Setup records the SHA-256 of the accepted terms in the machine's installation registry key. In-app silent updates with unchanged terms proceed as before; an update with new or previously unaccepted terms shows a consent dialog before replacing files. Cancelling leaves the old installation intact. A noninteractive installation with no prior matching agreement must be run interactively.
+
+Start > **Fixable - Uninstall or Repair** opens a branded maintenance dialog directly. Close Fixable first. Choose **Repair Fixable** to check the installed executable, terms and maintenance logo and their local recovery copies against the exact build-time SHA-256 hashes. A verified recovery copy can restore a missing or damaged installed file, and a verified installed file can restore its recovery copy. If neither matches, repair reports the failure and points to the official latest installer. It does not download or execute untrusted files, repair Windows itself, or reset user settings. The recovery copy consumes roughly one additional executable's worth of disk space, with no background service or constant scanning. Choose **Uninstall Fixable** for normal removal, or Cancel to leave everything unchanged. Windows controls its own Start right-click Uninstall action; the dedicated shortcut bypasses that Settings route without modifying Windows.
+
+Fresh installations do not automatically launch Fixable, avoiding the previous elevation error at the end of Setup. Start Fixable normally from its shortcut. The existing in-app updater and its verified installer restart path remain in place. For the latest published stable installer, distribute this permanent link:
+
+https://github.com/Aidenthebest6789/Fixable/releases/latest/download/Fixable-Setup.exe
+
 ### Local development and installer
 
 ```powershell
@@ -102,7 +112,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\release.ps1 patch -Wait
 ```
 
 The release script validates public visibility and immutability before pushing a tag. GitHub Actions runs tests, compiles the Inno installer, packages its manual ZIP and release manifest, uploads a draft, compares GitHub's recorded upload digests with local SHA-256, then publishes and confirms immutability. Assets:
-- Fixable-Setup-vX.Y.Z.exe
+- Fixable-Setup.exe (unversioned public download; identical to the versioned installer)
+- Fixable-Setup-vX.Y.Z.exe (verified by the existing in-app updater)
 - Fixable-vX.Y.Z.zip
 - latest.json
 

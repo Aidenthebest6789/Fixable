@@ -1,10 +1,16 @@
-; Fixable's original orange/navy branded installer, built by Inno Setup 6.
+; Fixable branded installer and local repair, built by Inno Setup 6.
 ; AppVersion is supplied by build-installer.ps1. Keep AppId and install location stable.
 #ifndef AppVersion
   #error "Build using build-installer.ps1; AppVersion is required."
 #endif
 #define AppName "Fixable"
 #define AppMutexName "Global\Fixable-Application-82BD7EA3-A1C8-4D6A-8816-39F2FCB20DCE"
+#define InstallerMutexName "Global\Fixable-Installer-82BD7EA3-A1C8-4D6A-8816-39F2FCB20DCE"
+#define AppExeSource "..\src-tauri\target\x86_64-pc-windows-msvc\release\fixable.exe"
+#define AppExeDigest GetSHA256OfFile(AddBackslash(SourcePath) + AppExeSource)
+#define TermsDigest GetSHA256OfFile(AddBackslash(SourcePath) + "Terms-of-Service.txt")
+#define LogoDigest GetSHA256OfFile(AddBackslash(SourcePath) + "wizard-small.bmp")
+
 [Setup]
 AppId={{82BD7EA3-A1C8-4D6A-8816-39F2FCB20DCE}
 AppName={#AppName}
@@ -27,6 +33,7 @@ OutputBaseFilename=Fixable-Setup-v{#AppVersion}
 SetupIconFile=..\src-tauri\icons\fixable.ico
 UninstallDisplayIcon={app}\fixable.exe
 WizardStyle=modern
+WizardSizePercent=115,115
 DisableWelcomePage=no
 WizardImageFile=wizard.bmp
 WizardSmallImageFile=wizard-small.bmp
@@ -34,7 +41,7 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
 RestartApplications=no
-SetupMutex=Global\Fixable-Installer-82BD7EA3-A1C8-4D6A-8816-39F2FCB20DCE
+SetupMutex={#InstallerMutexName}
 DisableStartupPrompt=yes
 AllowNoIcons=yes
 ChangesEnvironment=no
@@ -46,31 +53,60 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Files]
-Source: "..\src-tauri\target\x86_64-pc-windows-msvc\release\fixable.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Terms are stored first for fast, consent-only extraction before any install.
+Source: "Terms-of-Service.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "wizard-small.bmp"; DestDir: "{app}"; DestName: "maintenance-logo.bmp"; Flags: ignoreversion
+Source: "{#AppExeSource}"; DestDir: "{app}"; Flags: ignoreversion
+; Compressed duplicates are installed in protected Program Files for offline repair.
+Source: "{#AppExeSource}"; DestDir: "{app}"; DestName: ".fixable-repair-app.bin"; Flags: ignoreversion
+Source: "Terms-of-Service.txt"; DestDir: "{app}"; DestName: ".fixable-repair-terms.bin"; Flags: ignoreversion
+Source: "wizard-small.bmp"; DestDir: "{app}"; DestName: ".fixable-repair-logo.bin"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Fixable"; Filename: "{app}\fixable.exe"; WorkingDir: "{app}"
+Name: "{autoprograms}\Fixable - Uninstall or Repair"; Filename: "{uninstallexe}"; WorkingDir: "{app}"
 Name: "{autodesktop}\Fixable"; Filename: "{app}\fixable.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Registry]
 Root: HKLM64; Subkey: "SOFTWARE\Fixable\Installation"; ValueType: string; ValueName: "InstallerKind"; ValueData: "inno-v1"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKLM64; Subkey: "SOFTWARE\Fixable\Installation"; ValueType: string; ValueName: "TermsSha256"; ValueData: "{#TermsDigest}"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: RecordTermsAcceptance
 
 ; Fresh installs do not automatically start the elevated application.
 ; In-app updates restart through CurStepChanged after successful setup.
 
 [UninstallDelete]
 Type: files; Name: "{app}\.fixable-update-*.exe"
+Type: files; Name: "{app}\.fixable-repair-stage.tmp"
 
 [Messages]
 WelcomeLabel1=Welcome to Fixable
-WelcomeLabel2=Install a lightweight Windows PC care app. Fixable has no background service or automatic startup.%n%nSetup installs Fixable into Program Files and creates a Start menu shortcut.
+WelcomeLabel2=Your Windows PC care toolkit.%n%nFixable brings cleanup, storage, performance and system repair tools into one app. Review the Terms of Service to get started.%n%nNo background service or automatic startup is installed.
 FinishedHeadingLabel=Fixable is ready
-FinishedLabel=Fixable has been installed on your PC. Open Fixable from the Start menu. Use Software updates to install future releases.
+FinishedLabel=Fixable has been installed on your PC.%n%nOpen Fixable from Start to get started. For maintenance, search for Fixable - Uninstall or Repair in the Start menu.
 ClickFinish=Click Finish to close Setup.
 
 [Code]
 const
   WebView2ClientKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+type
+  TFixableScrollInfo = record
+    cbSize: Cardinal;
+    fMask: Cardinal;
+    nMin: Integer;
+    nMax: Integer;
+    nPage: Cardinal;
+    nPos: Integer;
+    nTrackPos: Integer;
+  end;
+
+var
+  TermsPage: TWizardPage;
+  TermsMemo, UpdateTermsMemo: TNewMemo;
+  TermsAgree, UpdateTermsAgree: TNewCheckBox;
+  TermsHint, UpdateTermsHint: TNewStaticText;
+  TermsReachedEnd, UpdateTermsReachedEnd, TermsAccepted: Boolean;
+  MaintenanceMutex, MaintenanceAppMutex: THandle;
 
 function GetFileAttributesW(FileName: string): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -84,6 +120,9 @@ function IsFixableRunning: Boolean;
 begin
   Result := CheckForMutexes('{#AppMutexName}');
 end;
+
+#include "InstallerTerms.iss"
+#include "Maintenance.iss"
 
 function WebView2Present: Boolean;
 var V: String;
@@ -135,21 +174,22 @@ begin
     Result := 'The installation folder is a reparse point. Setup refuses to install there.';
     Exit;
   end;
-  if IsFixableRunning then
+  if IsFixableRunning then begin
     Result := 'Fixable is running. Close it before continuing.';
+    Exit;
+  end;
+  if not EnsureTermsAcceptance then
+    Result := 'The current Terms of Service have not been accepted. Reopen the installer interactively to review and accept them.';
 end;
 
 procedure InitializeWizard;
 begin
-  WizardForm.WelcomeLabel1.Font.Color := $003A6BF2;
-  WizardForm.FinishedHeadingLabel.Font.Color := $003A6BF2;
-end;
-
-function InitializeUninstall: Boolean;
-begin
-  Result := not IsFixableRunning;
-  if not Result then
-    SuppressibleMsgBox('Close Fixable before uninstalling. Ongoing repairs will not be interrupted.', mbError, MB_OK, IDOK);
+  WizardForm.WelcomeLabel1.Font.Color := $00433123;
+  WizardForm.FinishedHeadingLabel.Font.Color := $00433123;
+  WizardForm.PageNameLabel.Font.Color := $00433123;
+  WizardForm.PageNameLabel.Font.Style := [fsBold];
+  AddBrandStripe(WizardForm, WizardForm.MainPanel);
+  InitializeTermsPage;
 end;
 
 // Relaunch only when an in-app silent update completes successfully.
